@@ -101,7 +101,14 @@ test("shared controls retain appearance, keyboard preferences and focus in the n
     expect(surfaces.sidebar === "rgba(0, 0, 0, 0)").toBe(surfaces.material);
     if (surfaces.material) {
       // The root softens the native backdrop without covering it.
-      expect(surfaces.root).toMatch(/^rgba\(\d+, \d+, \d+, 0\.\d+\)$/u);
+      const alpha = await page.evaluate((color) => {
+        const ctx = document.createElement("canvas").getContext("2d")!;
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 1, 1);
+        return ctx.getImageData(0, 0, 1, 1).data[3];
+      }, surfaces.root);
+      expect(alpha).toBeGreaterThan(0);
+      expect(alpha).toBeLessThan(255);
     } else {
       expect(surfaces.root).toBe(surfaces.sidebar);
     }

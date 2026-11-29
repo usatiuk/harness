@@ -838,8 +838,8 @@ Linux native decorations or fullscreen hide the custom header. This preserves
 full-height views and keeps Settings at the bottom of the sidebar.
 Window-vibrancy, already used by Tauri,
 installs Windows Mica or macOS Sidebar material; only supported installations
-enable a partially transparent document background (white in light mode, black
-in dark mode). The sidebar stays transparent so the neutral layer is painted
+blend the standard themed sidebar color over the native backdrop. The sidebar
+itself stays transparent so the neutral layer is painted
 only once across the chrome. Unsupported platforms/versions use
 solid themed surfaces; unexpected native appearance failures are fatal, with an
 IPC failure reported through the native dialog before the existing close/shutdown

@@ -13,7 +13,9 @@
   --neutral-4: #e5e5e2;
   --neutral-5: #d9d9d6;
   --surface-canvas: var(--neutral-1);
-  --surface-sidebar: var(--neutral-2);
+  --sidebar-base: var(--neutral-2);
+  --native-sidebar-opacity: 60%;
+  --surface-sidebar: var(--sidebar-base);
   --surface-panel: var(--neutral-0);
   --surface-subtle: var(--neutral-3);
   --field-face: var(--surface-panel);
@@ -52,7 +54,8 @@
   --neutral-4: #343438;
   --neutral-5: #3e3e42;
   --surface-canvas: var(--neutral-1);
-  --surface-sidebar: var(--neutral-0);
+  --sidebar-base: var(--neutral-0);
+  --native-sidebar-opacity: 40%;
   --surface-panel: var(--neutral-2);
   --surface-subtle: var(--neutral-3);
   --button-face: var(--neutral-2);
@@ -74,11 +77,8 @@
 }
 :root[data-native-material="true"] {
   /* Paint once beneath the transparent chrome so adjacent surfaces match. */
-  background: rgb(255 255 255 / 60%);
+  background: color-mix(in srgb, var(--sidebar-base) var(--native-sidebar-opacity), transparent);
   --surface-sidebar: transparent;
-}
-:root[data-native-material="true"][data-theme="dark"] {
-  background: rgb(0 0 0 / 60%);
 }
 @theme inline {
   --color-canvas: var(--surface-canvas);
