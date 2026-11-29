@@ -99,7 +99,12 @@ test("shared controls retain appearance, keyboard preferences and focus in the n
       content: getComputedStyle(document.querySelector("main")!).backgroundColor,
     }));
     expect(surfaces.sidebar === "rgba(0, 0, 0, 0)").toBe(surfaces.material);
-    expect(surfaces.root === "rgba(0, 0, 0, 0)").toBe(surfaces.material);
+    if (surfaces.material) {
+      // The root softens the native backdrop without covering it.
+      expect(surfaces.root).toMatch(/^rgba\(\d+, \d+, \d+, 0\.\d+\)$/u);
+    } else {
+      expect(surfaces.root).toBe(surfaces.sidebar);
+    }
     expect(surfaces.body === "rgba(0, 0, 0, 0)").toBe(surfaces.material);
     expect(surfaces.content).not.toBe("rgba(0, 0, 0, 0)");
     // Prior clients persisted only `theme`; qualification seeds that existing storage edge.

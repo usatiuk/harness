@@ -73,8 +73,12 @@
   --modal-opacity: 0.5;
 }
 :root[data-native-material="true"] {
-  background: transparent;
+  /* Paint once beneath the transparent chrome so adjacent surfaces match. */
+  background: rgb(255 255 255 / 60%);
   --surface-sidebar: transparent;
+}
+:root[data-native-material="true"][data-theme="dark"] {
+  background: rgb(0 0 0 / 60%);
 }
 @theme inline {
   --color-canvas: var(--surface-canvas);
