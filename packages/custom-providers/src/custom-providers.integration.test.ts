@@ -152,12 +152,13 @@ describe("custom provider public boundary", () => {
     expect(fake.calls[1]?.params.messages).toEqual(
       expect.arrayContaining([expect.objectContaining({ role: "tool", tool_call_id: "call-1" })]),
     );
-    expect((await service.getItems(conversation.id)).map((item) => item.type)).toEqual([
-      "message",
-      "message",
-      "tool_call",
-      "tool_result",
-      "message",
+    expect(await service.getItems(conversation.id)).toMatchObject([
+      { type: "message", role: "system" },
+      { type: "context", key: "workspace:" },
+      { type: "message", role: "user" },
+      { type: "tool_call" },
+      { type: "tool_result" },
+      { type: "message", role: "assistant" },
     ]);
     expect((await service.usage(conversation.id)).map((row) => row.usage)).toEqual([
       { inputTokens: 10, outputTokens: 2, cachedReadTokens: 0 },
@@ -214,10 +215,11 @@ describe("custom provider public boundary", () => {
     expect(events).toContainEqual(
       expect.objectContaining({ type: "turn.status", status: "aborted" }),
     );
-    expect((await service.getItems(conversation.id)).map((item) => item.type)).toEqual([
-      "message",
-      "message",
-      "message",
+    expect(await service.getItems(conversation.id)).toMatchObject([
+      { type: "message", role: "system" },
+      { type: "context", key: "workspace:" },
+      { type: "message", role: "user" },
+      { type: "message", role: "assistant" },
     ]);
   });
 });

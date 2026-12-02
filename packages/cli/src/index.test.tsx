@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { render } from "ink-testing-library";
 import type { Conversation, ConversationId } from "@harness/protocol";
 import { ActivityManager, type Activity, type ActivityResult } from "@harness/activities";
+import { DEFAULT_CONVERSATION_INSTRUCTIONS } from "@harness/client-features";
 import { launchOverrides, loadSession, Root, type Session } from "./session-app.tsx";
 import { testPlugins } from "./test-plugins.ts";
 import type { CliPlugins } from "./client-plugins.ts";
@@ -82,6 +83,12 @@ const start: { kind: "session"; session: Session } = {
 };
 
 describe("launchOverrides", () => {
+  it("starts new conversations with the shared client instructions with or without --model", () => {
+    const fallback = { provider: "openai", model: "old" };
+    for (const model of [undefined, "new"])
+      expect(launchOverrides(fallback, model).instructions).toBe(DEFAULT_CONVERSATION_INSTRUCTIONS);
+  });
+
   it("does not carry the fallback model's preset into --model", () => {
     expect(
       launchOverrides({ provider: "openai", model: "old", preset: "high" }, "new"),

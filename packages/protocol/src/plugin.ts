@@ -18,12 +18,6 @@ import type { CompactionStrategy } from "./policies.ts";
 import type { RequestMiddleware } from "./requests.ts";
 import type { ProviderTypeContributions } from "./provider-instance.ts";
 
-/** Per-conversation context for cache-stable prompt/project instruction sources. */
-export interface WindowInstructionsContext {
-  service(key: string): unknown;
-  readonly toolNames: readonly string[];
-}
-
 /** Capabilities for a plugin reacting to a persisted delivery. Background work belongs
  * to its service: supply its cancellation signal and drain it in dispose. */
 export interface ConversationInputContext {
@@ -98,10 +92,13 @@ export interface TurnStartContext {
 export type ContextBoundary =
   | { type: "window" | "turn" | "workspace" }
   | { type: "tools"; calls: readonly ToolCall[] }
-  /** Once per logical agent request, after the fold decision and before transport retries. */
+  /** Sample a candidate agent request before retries. If notices trigger a fold, the fresh
+   * window is sampled instead; only contributions to the selected window are persisted. */
   | ({ type: "agentRequest" } & AgentRequestContext);
 
 export interface AgentRequestContext {
+  /** Scoped names callable directly or through code discovery on this request. */
+  readonly toolNames: readonly string[];
   model: ModelIdentity;
   /** Pre-contribution compaction decision; omitted if no threshold, or already at it. */
   capacity?: { estimatedTokens: number; thresholdTokens: number };
@@ -110,8 +107,6 @@ export interface AgentRequestContext {
 export interface Plugin extends ProviderTypeContributions {
   /** Attach turn-owned resources before the turn starts producing work. */
   onTurnStart?(ctx: TurnStartContext): void | Promise<void>;
-  /** Sample once when an opening system message is created; persist its accompanying plugin data with it. */
-  systemContext?(model: ModelIdentity): { content: ContentBlock[]; data: JsonValue };
   contextItems?(ctx: ConversationContext, boundary: ContextBoundary): Promise<PluginContextItem[]>;
   onCompact?(ctx: ConversationContext): Promise<JsonValue[]>;
   readonly id: string;
@@ -125,7 +120,6 @@ export interface Plugin extends ProviderTypeContributions {
   modelMiddleware?(): ModelMiddleware[];
   /** Wraps blocking host interactions, outermost first; the UI request is terminal. */
   requestMiddleware?(): RequestMiddleware[];
-  windowInstructions?(this: void, ctx: WindowInstructionsContext): Promise<ContentBlock[]>;
   /** Per-conversation services hung off `ctx.service(key)`; keys must be unique host-wide. */
   services?(): ServiceProvider[];
   policies?(): PluginPolicies;

@@ -18,6 +18,7 @@ import {
   errorResult,
   imageContentsSchema,
   jsonValueSchema,
+  textOf,
   type ContentBlock,
   type PluginDefinition,
   type Tool,
@@ -599,8 +600,9 @@ export class McpRuntime {
         return {
           id: "mcp",
           tools: () => this.#catalog.map((tool) => tool.tool),
-          windowInstructions: async ({ toolNames }) => {
-            const available = new Set(toolNames);
+          contextItems: async (ctx, boundary) => {
+            if (boundary.type !== "agentRequest") return [];
+            const available = new Set(boundary.toolNames);
             const servers = [
               ...new Set(
                 this.#catalog
@@ -608,14 +610,15 @@ export class McpRuntime {
                   .map((tool) => tool.serverId),
               ),
             ].sort();
-            return servers.length
-              ? [
-                  {
-                    type: "text",
-                    text: `Available MCP servers: ${servers.join(", ")}. Search tool names and descriptions using these server names together with task keywords.`,
-                  },
-                ]
-              : [];
+            const active = await ctx.active();
+            const previous = active.findLast(
+              (item) => item.type === "context" && item.key === "mcp",
+            );
+            const text = servers.length
+              ? `Available MCP servers: ${servers.join(", ")}. Search tool names and descriptions using these server names together with task keywords.`
+              : "No MCP servers are available to this conversation.";
+            if (previous?.type === "context" && textOf(previous.content) === text) return [];
+            return [{ type: "context", key: "mcp", content: [{ type: "text", text }] }];
           },
           toolMiddleware: () => [
             {

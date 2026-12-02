@@ -6,6 +6,7 @@ import {
   type CompactionStrategy,
   type Item,
   type NewContextBuild,
+  type NewItem,
   type ToolMiddleware,
 } from "@harness/protocol";
 
@@ -113,7 +114,14 @@ export function fallbackCompaction(build: NewContextBuild): ContentBlock[] {
 }
 
 /** Coarse provider-neutral estimate used between authoritative provider usage checkpoints. */
-export function estimateContextTokens(build: NewContextBuild): number {
+export function estimateContextTokens(
+  build: Pick<NewContextBuild, "tools" | "providerOptions"> & {
+    items: readonly (
+      | NewContextBuild["items"][number]
+      | { fromLog: true; item: Extract<NewItem, { type: "context" }> }
+    )[];
+  },
+): number {
   let imageTokens = 0;
   const estimatedContent = (content: ContentBlock[]) =>
     content.map((block) => {

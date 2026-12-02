@@ -32,13 +32,16 @@ The kernel carries this context as the workspace-scoped `"execution"` service.
 Activation explicitly prepares it; workspace, approval, agents, output and
 activities resolve the same cached instance. Clients use the public RPC boundary.
 
-The sandbox plugin contributes model instructions from that active instance.
+The sandbox plugin contributes a context notice from that active instance,
+separate from the workspace location and the system prompt.
 Native instructions report workspace write/network settings and shared scratch,
 and refer to tool documentation for approved host escape.
 Docker reports the mapped container cwd and probes workspace writability as its
-remote user; probe failures surface instead of becoming a permission claim.
+remote user on a fresh window or a new provisioned container. Unchanged requests
+reuse the result. An explicitly stopped or removed environment is reported
+without restarting it or blocking chat; unexpected probe failures still surface.
 Docker temporary-file lifetime follows its container/mount configuration and
-offers no host escape. Unconfined execution adds no sandbox instructions. Tool
+offers no host escape. Unconfined execution reports that no backend is active. Tool
 schemas/descriptions remain the sole documentation for escalation syntax.
 
 ## Workspace tools and input encoding

@@ -7,7 +7,11 @@ import {
   decodeUsageSummary,
   type RpcConnection,
 } from "@harness/client";
-import { FEATURE_PLUGIN_CONTRACTS, HarnessPluginClient } from "@harness/client-features";
+import {
+  DEFAULT_CONVERSATION_INSTRUCTIONS,
+  FEATURE_PLUGIN_CONTRACTS,
+  HarnessPluginClient,
+} from "@harness/client-features";
 import { init, reduce } from "@harness/client-features/transcript-reducer";
 import { ApprovalClient, APPROVAL_CLIENT_CONTRACT_VERSION } from "@harness/approval/client";
 import {
@@ -554,7 +558,7 @@ export class DesktopSession {
         "The selected model is unavailable; connect its provider and restart Harness",
       );
     const overrides: Record<string, JsonValue> = {
-      instructions: "You are a helpful coding agent.",
+      instructions: DEFAULT_CONVERSATION_INSTRUCTIONS,
       model: { provider, model: modelId, ...(preset ? { preset } : {}) } satisfies ModelConfig,
       tools: { mode: toolMode },
       plugins: { sandbox: { backend: sandbox } },

@@ -1,5 +1,9 @@
 # Harness plan
 
+[Static system prompt and dynamic context](docs/plans/cross-cutting/2026-11-29-static-prompt-dynamic-context.md)
+records the single runtime-notice path, static opening instructions, and verified
+updates to scoped MCP availability without changing workspaces.
+
 [Context notices and process previews](docs/plans/cross-cutting/2026-11-27-context-notices-and-process-previews.md)
 records verified request-time notices, explicit flat history groups, and shorter activity previews.
 

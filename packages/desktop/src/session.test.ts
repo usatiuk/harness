@@ -2,6 +2,7 @@ import { registerFeatureServer } from "@harness/server";
 import { HarnessRpcHost } from "@harness/service";
 import { expect, it, vi } from "vitest";
 import { createInProcessMessageConnectionPair } from "@harness/client";
+import { DEFAULT_CONVERSATION_INSTRUCTIONS } from "@harness/client-features";
 import { HarnessService, HarnessRpcSession } from "@harness/service";
 import { InMemoryStore } from "@harness/store";
 import { sandboxPlugin } from "@harness/sandbox";
@@ -196,6 +197,7 @@ it.each([
       const id = await desktop.create("", "fake\u0000fake-1", "local", "hybrid", preset);
       const expected = { provider: "fake", model: "fake-1", ...(preset ? { preset } : {}) };
       const conversation = await service.getConversation(id as ConversationId);
+      expect(conversation?.config.instructions).toBe(DEFAULT_CONVERSATION_INSTRUCTIONS);
       expect(conversation?.config.model).toEqual(expected);
       expect((await store.getConversation(id as ConversationId))?.overrides.model).toEqual(
         expected,

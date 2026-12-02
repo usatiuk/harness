@@ -58,15 +58,11 @@ function reconcile(
 
 export const contextNoticesPlugin = {
   id,
-  systemContext(model) {
-    return reconcile({ model });
-  },
   async contextItems(ctx, boundary): Promise<PluginContextItem[]> {
     if (boundary.type !== "agentRequest") return [];
     const latest = (await ctx.active()).findLast(
       (item) => item.type === "plugin_data" && item.plugin === id,
     );
-    // Missing on legacy windows; seed them at the first ordinary agent request.
     const { content, data } = reconcile(
       boundary,
       latest?.type === "plugin_data" ? (latest.data as Snapshot) : undefined,

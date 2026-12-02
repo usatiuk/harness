@@ -10,6 +10,7 @@ vi.mock("@harness/execution", async (importOriginal) => ({
   initializeUserShellEnvironment: vi.fn(async () => {}),
 }));
 import { MistralProvider } from "@harness/mistral";
+import { textOf } from "@harness/protocol";
 import { SqliteStore } from "@harness/store-sqlite";
 import { HarnessService } from "@harness/service";
 import { EchoTool, unusedCodeEvaluator } from "@harness/testkit";
@@ -423,9 +424,12 @@ it.each([
       const { id } = await session.service.createConversation({});
       await session.service.send(id, "go");
       await session.service.whenIdle(id);
-      expect(
-        (await session.service.getItems(id)).find((item) => item.type === "reasoning"),
-      ).toMatchObject({ content: [{ type: "text", text: readable }] });
+      const items = await session.service.getItems(id);
+      expect(items.find((item) => item.type === "reasoning")).toMatchObject({
+        content: [{ type: "text", text: readable }],
+      });
+      const workspace = items.find((item) => item.type === "context" && item.key === "workspace:");
+      if (workspace?.type !== "context") throw new Error("Missing opening workspace notice");
       await session.service.deactivateSession(id, { force: true });
       session.store.close();
       await writeFile(join(home, "AGENTS.md"), "Follow the new file convention.");
@@ -434,6 +438,7 @@ it.each([
       await session.service.whenIdle(id);
       const history = [
         { role: "developer", content: expect.any(String) as string },
+        { role: "user", content: textOf(workspace.content) },
         { role: "user", content: "go" },
         ...(replay ? [reasoning] : []),
         preamble,

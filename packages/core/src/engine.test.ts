@@ -359,7 +359,11 @@ const toolResults = (items: Item[]) =>
 /** A compact, order-preserving fingerprint of the item log for assertions. */
 const shapeOf = (items: (Item | import("@harness/protocol").InlineMessage)[]): string[] =>
   items
-    .filter((i) => i.type !== "message" || i.role !== "system")
+    .filter(
+      (i) =>
+        (i.type !== "message" || i.role !== "system") &&
+        (i.type !== "context" || i.key !== "workspace:"),
+    )
     .map((i) => {
       if (i.type === "message") return `${i.role}:${textOf(i.content)}`;
       if (i.type === "reasoning") return `reasoning:${textOf(i.content)}`;
@@ -802,6 +806,7 @@ describe("Engine — turn cycle", () => {
       "message",
       "compaction",
       "compaction",
+      "context",
       "message",
       "tool_call",
     ]);
@@ -812,6 +817,7 @@ describe("Engine — turn cycle", () => {
     expect(snapshots[1]!.full.map((item) => item.type)).toEqual([
       "message",
       "compaction",
+      "context",
       "message",
       "tool_call",
     ]);
@@ -838,7 +844,7 @@ describe("Engine — turn cycle", () => {
           },
         },
       ],
-      windowInstructions: async (ctx) => {
+      contextItems: async (ctx) => {
         entered();
         await gate;
         ctx.service("owned");
@@ -1213,6 +1219,7 @@ describe("Engine — turn cycle", () => {
     const items = await store.listOwnedItems(conv.id);
     expect(items.map((i) => i.type)).toEqual([
       "message",
+      "context",
       "message",
       "tool_call",
       "tool_result",
@@ -1225,6 +1232,7 @@ describe("Engine — turn cycle", () => {
     expect(await store.getActiveTurn(conv.id)).toBeUndefined();
     expect(events.map((e) => e.type).filter((t) => t !== "inbox")).toEqual([
       "turn.status",
+      "item.appended",
       "item.appended",
       "item.appended",
       "item.appended",
@@ -2259,14 +2267,60 @@ describe("Engine — compaction", () => {
     await engine.deliver(conversation.id, userInput("run"));
     await engine.whenIdle(conversation.id);
     expect(compactions(await store.listOwnedItems(conversation.id))).toHaveLength(1);
-    expect(
-      (await store.listOwnedItems(conversation.id)).some((item) => item.type === "context"),
-    ).toBe(false);
+    const data = (await store.listOwnedItems(conversation.id)).find(
+      (item) => item.type === "plugin_data" && item.plugin === contextNoticesPlugin.id,
+    );
+    expect(data).toMatchObject({ data: { warned: false } });
     expect(provider.requests[0]!.items.map(({ item }) => item.type)).toEqual([
       "message",
+      "context",
       "compaction",
+      "context",
     ]);
   });
+
+  it.each(["visible", "hidden"] as const)(
+    "counts %s request contributions according to what the agent will receive",
+    async (visibility) => {
+      const provider = new RecordingProvider([textStep("done")]);
+      const large = "roster ".repeat(12_000);
+      const { engine, store } = setup([], {
+        providers: () => [provider],
+        contextItems: async (_ctx, boundary) =>
+          boundary.type !== "agentRequest"
+            ? []
+            : [
+                {
+                  type: "context",
+                  key: "roster",
+                  content: [{ type: "text", text: visibility === "visible" ? large : "available" }],
+                  data: large,
+                },
+              ],
+        policies: () => ({ compaction: fakeCompaction({ over: 0 }) }),
+      });
+      const { id } = await store.createConversation(
+        newConversationInput({
+          ...CONFIG,
+          compaction: { thresholdTokens: 10_000 },
+        }),
+      );
+      await engine.deliver(id, userInput("go"));
+      await engine.whenIdle(id);
+      const history = await store.listOwnedItems(id);
+      expect(compactions(history)).toHaveLength(visibility === "visible" ? 1 : 0);
+      // Never append an undelivered roster to the window being summarized, and never
+      // refold indefinitely if the fresh roster alone is larger than the threshold.
+      expect(
+        history.filter((item) => item.type === "context" && item.key === "roster"),
+      ).toHaveLength(1);
+      expect(provider.requests).toHaveLength(1);
+      expect(provider.requests[0]!.items.at(-1)?.item).toMatchObject({
+        type: "context",
+        key: "roster",
+      });
+    },
+  );
   it.each([{}, { contextWindow: 10000 }, { maxInputTokens: 8000 }, { maxOutputTokens: 1000 }])(
     "honors an explicit threshold with incomplete capacity metadata %j",
     async (limits) => {
@@ -2289,7 +2343,7 @@ describe("Engine — compaction", () => {
       await engine.deliver(conversation.id, userInput("second"));
       await engine.whenIdle(conversation.id);
       expect(compactions(await store.listOwnedItems(conversation.id))).toHaveLength(1);
-      expect(provider.requests[1]!.items[1]!.item.type).toBe("compaction");
+      expect(provider.requests[1]!.items.at(-1)!.item.type).toBe("compaction");
     },
   );
   it.each([
@@ -2425,8 +2479,8 @@ describe("Engine — compaction", () => {
     expect(
       provider.requests.slice(1).map((request) => request.items.map(({ item }) => item.type)),
     ).toEqual([
-      ["message", "compaction"],
-      ["message", "compaction"],
+      ["message", "context", "compaction"],
+      ["message", "context", "compaction"],
     ]);
   });
 
@@ -2559,9 +2613,10 @@ describe("Engine — compaction", () => {
       await engine.whenIdle(conv.id);
     }
 
-    // Exactly one fold (the window first exceeded 3 on turn 3), and an event for it.
+    // The usage checkpoint from turn two triggers a fold before the third response.
     const folds = compactions(await store.listOwnedItems(conv.id));
-    expect(folds.map((f) => textOf(f.content))).toEqual(["summary of 6 items"]);
+    expect(folds).toHaveLength(1);
+    const summary = `compaction:${textOf(folds[0]!.content)}`;
     expect(
       events.filter(
         (event) =>
@@ -2571,13 +2626,11 @@ describe("Engine — compaction", () => {
       ),
     ).toHaveLength(1);
 
-    // The build right after the fold starts at the summary alone.
-    expect(shapeOf(provider.requests[2]!.items.map((i) => i.item))).toEqual([
-      "compaction:summary of 6 items",
-    ]);
+    // After the opening instructions, only the summary represents the old window.
+    expect(shapeOf(provider.requests[2]!.items.map((i) => i.item))).toEqual([summary]);
     // The next turn's window is [summary, ...newer] and never re-folds.
     expect(shapeOf(provider.requests[3]!.items.map((i) => i.item))).toEqual([
-      "compaction:summary of 6 items",
+      summary,
       "assistant:three",
       "user:fourth",
     ]);
@@ -3011,9 +3064,15 @@ describe("Engine — compaction", () => {
   it("keeps the opening instruction and accepted input when first-turn context fails", async () => {
     let attempts = 0;
     const { engine, store, events } = setup([textStep("recovered")], {
-      async windowInstructions() {
+      async contextItems() {
         if (!attempts++) throw new Error("instruction read failed");
-        return [{ type: "text", text: "recovered guidance" }];
+        return [
+          {
+            type: "context",
+            key: "recovery",
+            content: [{ type: "text", text: "recovered guidance" }],
+          },
+        ];
       },
     });
     const conv = await store.createConversation(newConversationInput(CONFIG));
@@ -3039,7 +3098,7 @@ describe("Engine — compaction", () => {
   it("fails and closes a manual turn when post-creation context setup throws", async () => {
     let contextReads = 0;
     const { store, engine, events } = setup([textStep("summary"), textStep("recovered")], {
-      async windowInstructions() {
+      async contextItems() {
         if (contextReads++ === 0) throw new Error("context setup failed");
         return [];
       },
@@ -3107,7 +3166,7 @@ describe("Engine — compaction", () => {
     const contextStarted = new Promise<void>((resolve) => (started = resolve));
     const contextGate = new Promise<void>((resolve) => (release = resolve));
     const { store, engine, events } = setup([textStep("summary")], {
-      async windowInstructions() {
+      async contextItems() {
         started();
         await contextGate;
         return [];
@@ -3220,8 +3279,11 @@ describe("Engine — compaction", () => {
     };
     const { store, engine, events } = setup([], {
       providers: () => [provider],
-      async windowInstructions() {
-        return [{ type: "text" as const, text: "x".repeat(4_000) }];
+      async contextItems(_ctx, boundary) {
+        if (boundary.type !== "window") return [];
+        return [
+          { type: "context", key: "large", content: [{ type: "text", text: "x".repeat(4_000) }] },
+        ];
       },
       policies: () => ({
         compaction: {
@@ -3556,7 +3618,71 @@ const injector =
       : [];
 
 describe("Engine — context injection", () => {
-  it("contributes opening and per-request context without splitting tools or instrumenting the compactor", async () => {
+  it("preserves the opening prompt and previous output location when the workspace changes", async () => {
+    const provider = new RecordingProvider([textStep("one"), textStep("two"), textStep("three")]);
+    const { engine, store } = setup([], { providers: () => [provider] });
+    const first = "/original-checkout";
+    const second = "/new-worktree";
+    const { id } = await store.createConversation(
+      newConversationInput({ ...CONFIG, workspaceRoot: first }),
+    );
+    const turn = async () => {
+      await engine.deliver(id, userInput("continue"));
+      await engine.whenIdle(id);
+    };
+    await turn();
+    await engine.switchWorkspace(id, async () => second);
+    await turn();
+    await turn();
+    const [before, switched, unchanged] = provider.requests;
+    expect(switched!.items.slice(0, before!.items.length)).toEqual(before!.items);
+    const workspace = (request: ModelRequest) =>
+      request.items.flatMap(({ item }) =>
+        item.type === "context" && item.key.startsWith("workspace:") ? [textOf(item.content)] : [],
+      );
+    const notices = workspace(switched!);
+    expect(notices).toHaveLength(2);
+    expect(notices[1]).toContain(second);
+    expect(notices[1]).toContain(first);
+    expect(workspace(unchanged!)).toEqual(notices);
+  });
+
+  it.each(["hybrid", "code-only"] as const)(
+    "reports only directly or programmatically callable names in %s mode",
+    async (mode) => {
+      const provider = new RecordingProvider([textStep("done")]);
+      const tool = new EchoTool();
+      const names: string[] = [];
+      const { engine, store } = setup([], {
+        providers: () => [provider],
+        tools: () =>
+          [
+            { name: "declared", exposure: { direct: true, code: false } },
+            { name: "discoverable", exposure: { direct: false, code: true } },
+            { name: "hidden", exposure: { direct: false, code: false } },
+            { name: "not_allowed", exposure: { direct: true, code: true } },
+          ].map((options) => ({ ...tool, ...options, execute: (args) => tool.execute(args) })),
+        contextItems: async (_ctx, boundary) => {
+          if (boundary.type === "agentRequest") names.push(...boundary.toolNames);
+          return [];
+        },
+      });
+      const { id } = await store.createConversation(
+        newConversationInput({
+          ...CONFIG,
+          tools: { mode, allow: ["declared", "discoverable", "hidden"], showNames: false },
+        }),
+      );
+      await engine.deliver(id, userInput("go"));
+      await engine.whenIdle(id);
+      const schemas = provider.requests[0]!.tools!.map((schema) => schema.name);
+      expect(schemas.includes("declared")).toBe(mode === "hybrid");
+      expect(schemas).not.toContain("discoverable");
+      expect(new Set(names)).toEqual(new Set([...schemas, "discoverable"]));
+    },
+  );
+
+  it("contributes request context without changing system instructions, splitting tools or instrumenting the compactor", async () => {
     const provider = new RecordingProvider(
       [
         toolStep(
@@ -3573,10 +3699,6 @@ describe("Engine — context injection", () => {
     const { engine, store } = setup([], {
       providers: () => [provider],
       policies: () => ({ compaction: modelCompaction }),
-      systemContext: (model) => ({
-        content: [{ type: "text", text: model.model }],
-        data: model.model,
-      }),
       contextItems: async (ctx, boundary) => {
         if (boundary.type !== "agentRequest") return [];
         const { model, capacity } = boundary;
@@ -3617,18 +3739,18 @@ describe("Engine — context injection", () => {
     );
     expect(await engine.compact(id)).toBe("compacted");
     expect(
-      provider.requests.at(-1)!.items.filter(({ item }) => item.type === "context"),
+      provider.requests
+        .at(-1)!
+        .items.filter(({ item }) => item.type === "context" && item.key === "fake-1"),
     ).toHaveLength(2);
     const folded = compactedWindow(await store.listActiveItems(id));
-    expect(folded.map((item) => item.type)).toEqual(["message", "plugin_data", "compaction"]);
-    for (const opening of [folded[0], first!.items[0]!.item]) {
-      expect(opening).toMatchObject({ type: "message", role: "system" });
-      expect(opening?.type === "message" && opening.content).toContainEqual({
-        type: "text",
-        text: "fake-1",
-      });
-    }
-    expect(folded[1]).toMatchObject({ plugin: "fake", data: "fake-1" });
+    expect(folded.map((item) => item.type)).toEqual(["message", "context", "compaction"]);
+    const system = first!.items[0]!.item;
+    expect(system).toMatchObject({ type: "message", role: "system" });
+    if (system.type !== "message") throw new Error("missing opening message");
+    expect(textOf(system.content)).toContain(CONFIG.instructions);
+    expect(textOf(system.content)).not.toContain(CONFIG.model.model);
+    expect(folded[0]).toMatchObject({ role: "system", content: system.content });
   });
 
   it("rewinds to visible notices without splitting their state and reissues only abandoned warnings", async () => {
@@ -3649,12 +3771,13 @@ describe("Engine — context injection", () => {
       return store.listActiveItems(target);
     };
     const first = await turn(id);
-    const opening = first[0]!;
     const notices = (items: Item[]) =>
       items.filter((item) => item.type === "context" && item.key === contextNoticesPlugin.id);
-    expect(notices(first)).toHaveLength(0);
+    expect(notices(first)).toHaveLength(1);
+    const opening = notices(first)[0]!;
     const second = await turn(id);
-    const [warning] = notices(second);
+    const [snapshot, warning] = notices(second);
+    expect(snapshot).toEqual(opening);
     expect(warning).toMatchObject({ type: "context" });
     const rewindVisible = async (item: Item) => {
       await engine.rewind(id, item.id);
@@ -3668,16 +3791,19 @@ describe("Engine — context injection", () => {
     };
     await rewindVisible(warning!);
     const resumed = await turn(id);
-    expect(notices(resumed)).toEqual([warning]);
+    expect(notices(resumed)).toEqual([opening, warning]);
     const user = resumed.findLast((item) => item.type === "message" && item.role === "user")!;
     const fork = await store.forkConversation(id, user.id, config);
-    expect(notices(await turn(fork.id))).toEqual([warning]);
+    expect(notices(await turn(fork.id))).toEqual([opening, warning]);
 
     await rewindVisible(opening);
-    expect(notices(await turn(id))).toHaveLength(0);
+    // The first request's prefix ends at its opening snapshot, so its usage checkpoint
+    // still applies. The abandoned warning must be reissued on the very next request.
     const freshWarnings = notices(await turn(id));
-    expect(freshWarnings).toHaveLength(1);
-    expect(freshWarnings[0]!.id).not.toBe(warning!.id);
+    expect(freshWarnings).toHaveLength(2);
+    expect(freshWarnings[0]).toEqual(opening);
+    expect(freshWarnings[1]!.id).not.toBe(warning!.id);
+    expect(notices(await turn(id))).toEqual(freshWarnings);
   });
 
   it("injects a keyed context item once across repeated triggering calls", async () => {
@@ -3752,8 +3878,10 @@ describe("Engine — context injection", () => {
     await engine.whenIdle(conv.id);
 
     const items = await store.listOwnedItems(conv.id);
-    expect(items.filter((item) => item.type === "context")).toHaveLength(1);
-    expect(items.findIndex((item) => item.type === "context")).toBeGreaterThan(
+    expect(items.filter((item) => item.type === "context" && item.key === "ctx")).toHaveLength(1);
+    expect(
+      items.findIndex((item) => item.type === "context" && item.key === "ctx"),
+    ).toBeGreaterThan(
       items.findIndex((item) => item.type === "tool_result" && item.callId === "c1"),
     );
   });
@@ -3775,7 +3903,7 @@ describe("Engine — context injection", () => {
     await engine.deliver(conv.id, userInput("go2"));
     await engine.whenIdle(conv.id);
 
-    const ctxOf = (items: Item[]) => items.filter((i) => i.type === "context");
+    const ctxOf = (items: Item[]) => items.filter((i) => i.type === "context" && i.key === "ctx");
     // The active chain carries exactly one context item (the re-injected one).
     expect(ctxOf(await store.listActiveItems(conv.id))).toHaveLength(1);
     // The raw log retains both the abandoned and the re-injected copy.
@@ -4715,9 +4843,10 @@ it("isolates native capture for concurrent attempts sharing the same request obj
 it("opens a fresh window and appends only the data a plugin carries across compaction", async () => {
   let base = "first base";
   const { store, engine } = setup([textStep("done")], {
-    windowInstructions: async () => [{ type: "text", text: base }],
     contextItems: async (_ctx, boundary) =>
-      boundary.type === "window" ? [{ type: "plugin_data", data: "fresh" }] : [],
+      boundary.type === "window"
+        ? [{ type: "context", key: "base", content: [{ type: "text", text: base }], data: "fresh" }]
+        : [],
     onCompact: async (ctx) =>
       (await ctx.active())
         .filter((item) => item.type === "plugin_data")
@@ -4738,6 +4867,7 @@ it("opens a fresh window and appends only the data a plugin carries across compa
   expect(active.map((item) => item.type)).toEqual([
     "message",
     "context",
+    "context",
     "plugin_data",
     "compaction",
     "plugin_data",
@@ -4745,6 +4875,8 @@ it("opens a fresh window and appends only the data a plugin carries across compa
   expect(active[0]).toMatchObject({
     role: "system",
   });
-  expect(active[1]?.type === "context" && textOf(active[1].content)).toContain("updated base");
+  expect(active[1]).toMatchObject({ type: "context", key: "workspace:" });
+  expect(active[1]?.type === "context" && textOf(active[1].content)).toMatch(/no workspace/i);
+  expect(active[2]?.type === "context" && textOf(active[2].content)).toContain("updated base");
   expect(active.at(-1)).toMatchObject({ plugin: "fake", data: { previous: "fresh" } });
 });

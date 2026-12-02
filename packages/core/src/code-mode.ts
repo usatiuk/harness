@@ -83,6 +83,14 @@ export function modelSchemas(tools: ToolSet, mode: ToolMode) {
   return tools.schemas().filter((schema) => allowsDirect(tools, schema.name, mode));
 }
 
+/** Capture both views from the same scoped roster for the lifetime of this turn/workspace. */
+export function agentRequestTools(tools: ToolSet, mode: ToolMode) {
+  const schemas = modelSchemas(tools, mode);
+  const names = new Set(schemas.map((schema) => schema.name));
+  for (const tool of tools.values()) if (tools.exposes(tool.name, "code")) names.add(tool.name);
+  return { schemas, names: [...names] };
+}
+
 export function allowsDirect(tools: ToolSet, name: string, mode: ToolMode): boolean {
   return (
     tools.exposes(name, "direct") &&

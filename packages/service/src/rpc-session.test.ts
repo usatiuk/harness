@@ -93,6 +93,24 @@ const createConversation = (client: HarnessClient) =>
     },
   });
 
+async function expectCompletedExchange(
+  client: HarnessClient,
+  conversationId: string,
+  user: string,
+  reply: string,
+) {
+  const { entries } = await client.history({ conversationId });
+  expect(
+    entries.flatMap((entry) =>
+      entry.kind === "item" && entry.item.type === "message" ? [entry.item] : [],
+    ),
+  ).toMatchObject([
+    { role: "assistant", content: [{ type: "text", text: reply }] },
+    { role: "user", content: [{ type: "text", text: user }] },
+    { role: "system" },
+  ]);
+}
+
 function latch() {
   let open!: () => void;
   const reached = new Promise<void>((resolve) => (open = resolve));
@@ -469,16 +487,19 @@ describe("HarnessRpcSession", () => {
     expect(fork.conversation.head).toBe(user.parent);
     expect(service.rootConversationOf(fork.conversation.id)).toBe(fork.conversation.id);
     await client.attach(fork.conversation.id);
-    expect((await client.history({ conversationId: fork.conversation.id })).entries).toHaveLength(
-      5,
-    );
+    const inherited = history.slice(0, history.indexOf(user));
+    expect(
+      (await client.history({ conversationId: fork.conversation.id })).entries.map((entry) =>
+        entry.kind === "item" ? entry.item.id : entry.itemId,
+      ),
+    ).toEqual(inherited.map((item) => item.id).reverse());
     expect((await client.usage(fork.conversation.id)).usage.inputTokens).toBe(0);
     await client.deliver(fork.conversation.id, "edited", "send");
     await service.whenIdle(fork.conversation.id);
     const active = await store.listActiveItems(fork.conversation.id);
-    expect(active.slice(0, 5)).toEqual(history.slice(0, 5));
-    expect(active[5]!.parent).toBe(user.parent);
-    expect(active[5]!.conversationId).toBe(fork.conversation.id);
+    expect(active.slice(0, inherited.length)).toEqual(inherited);
+    expect(active[inherited.length]!.parent).toBe(user.parent);
+    expect(active[inherited.length]!.conversationId).toBe(fork.conversation.id);
     expect(requests[2]!.items.find(({ item }) => item.id === assistant.id)?.payload).toEqual(
       payload,
     );
@@ -645,7 +666,7 @@ describe("HarnessRpcSession", () => {
     expect(host.beginShutdownIfIdle()).toBe(false);
     provider.release();
     await service.whenIdle(conversation.id as ConversationId);
-    expect((await client.history({ conversationId: conversation.id })).entries).toHaveLength(3);
+    await expectCompletedExchange(client, conversation.id, "work", "complete me");
     expect(host.beginShutdownIfIdle()).toBe(false);
     expect(resource.disposed).toBe(false);
     resource.busy = false;
@@ -820,7 +841,7 @@ describe("HarnessRpcSession", () => {
     expect(session.isAttached(a.id as ConversationId)).toBe(true);
     await client.deliver(a.id, "still attached", "send");
     await service.whenIdle(a.id as ConversationId);
-    expect((await client.history({ conversationId: a.id })).entries).toHaveLength(3);
+    await expectCompletedExchange(client, a.id, "still attached", "done");
     await session.shutdown();
   });
   it("reports detachment on failed replacement and permits a clean retry without affecting B", async () => {
@@ -845,10 +866,11 @@ describe("HarnessRpcSession", () => {
     expect(session.isAttached(b.id as ConversationId)).toBe(true);
     await client.deliver(b.id, "continue B", "send");
     await service.whenIdle(b.id as ConversationId);
+    await expectCompletedExchange(client, b.id, "continue B", "B completed");
     await client.attach(a.id);
     await client.deliver(a.id, "retry A", "send");
     await service.whenIdle(a.id as ConversationId);
-    expect((await client.history({ conversationId: a.id })).entries).toHaveLength(3);
+    await expectCompletedExchange(client, a.id, "retry A", "A retried");
     await session.shutdown();
   });
 
@@ -886,7 +908,7 @@ describe("HarnessRpcSession", () => {
     expect(service.conversationTreeState(a.id as ConversationId)).toEqual([]);
     await client.deliver(b.id, "continue", "send");
     await service.whenIdle(b.id as ConversationId);
-    expect((await client.history({ conversationId: b.id })).entries).toHaveLength(3);
+    await expectCompletedExchange(client, b.id, "continue", "B survived");
     await client.attach(a.id);
     await expect(client.close(a.id)).resolves.toEqual({ status: "closed" });
     await session.shutdown();
@@ -899,10 +921,15 @@ describe("HarnessRpcSession", () => {
 
     const conversation = await createConversation(client);
     const observed: string[] = [];
+    const appended: string[] = [];
     client.subscribe((event) => {
-      observed.push(
-        event.type === "conversation" ? `${event.conversationId}:${event.event.type}` : event.type,
-      );
+      if (
+        event.type === "conversation" &&
+        event.conversationId === conversation.id &&
+        event.event.type === "item.appended"
+      )
+        appended.push(event.event.item.id);
+      observed.push(event.type === "conversation" ? event.event.type : event.type);
     });
     const attachment = await client.attach(conversation.id);
     expect(attachment.root.id).toBe(conversation.id);
@@ -910,15 +937,19 @@ describe("HarnessRpcSession", () => {
 
     await client.deliver(conversation.id, "hello", "send");
     await service.whenIdle(conversation.id as ConversationId);
-    await vi.waitFor(() =>
-      expect(observed.filter((entry) => entry.endsWith("item.appended"))).toHaveLength(3),
-    );
 
     const page = await client.history({ conversationId: conversation.id });
     expect(page.anchor).not.toBeNull();
+    await vi.waitFor(() =>
+      expect(appended).toEqual(
+        page.entries
+          .map((entry) => (entry.kind === "item" ? entry.item.id : entry.itemId))
+          .reverse(),
+      ),
+    );
     expect(
       page.entries.map((entry) => (entry.kind === "item" ? entry.item.type : entry.kind)),
-    ).toEqual(["message", "message", "message"]);
+    ).toEqual(["message", "message", "context", "message"]);
     expect(
       page.entries.flatMap((entry) =>
         entry.kind === "item" && entry.item.type === "message" ? [entry.item.role] : [],
@@ -942,8 +973,7 @@ describe("HarnessRpcSession", () => {
     await client.deliver(second.id, "continue", "send");
     await service.whenIdle(second.id as ConversationId);
 
-    const page = await client.history({ conversationId: second.id });
-    expect(page.entries).toHaveLength(3);
+    await expectCompletedExchange(client, second.id, "continue", "second root");
     expect((await client.get(first.id))?.id).toBe(first.id);
   });
 

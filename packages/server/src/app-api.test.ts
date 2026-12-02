@@ -135,7 +135,7 @@ it("offers all Harness capability tools upfront in both modes", async () => {
   }
 });
 
-it("opens with runtime facts and refreshes the clock after a tool without repeating the tool", async () => {
+it("keeps runtime facts outside the system message on opening, tool continuation and compaction", async () => {
   const { DemoProvider } = await import("./demo-provider.ts");
   const { textStep, toolStep } = await import("@harness/testkit");
   const { getSystemMessage, textOf } = await import("@harness/protocol");
@@ -150,6 +150,10 @@ it("opens with runtime facts and refreshes the clock after a tool without repeat
   const stream = vi
     .spyOn(DemoProvider.prototype, "stream")
     .mockImplementation(async function* (request, signal) {
+      if (request.toolChoice === "none") {
+        yield* textStep("Previous activities inspected.");
+        return;
+      }
       if (!request.tools?.some((tool) => tool.name === "eval")) {
         yield* textStep("title");
         return;
@@ -160,34 +164,56 @@ it("opens with runtime facts and refreshes the clock after a tool without repeat
         yield* toolStep("inspect", "activity_list", {});
       } else if (agentCalls.length === 2) {
         yield* continueWithDemo(request, signal);
-      } else {
-        yield* textStep("unexpected extra request");
-      }
+      } else yield* textStep("done");
     });
   const pair = createInProcessMessageConnectionPair();
   const harness = await buildServerHarness(pair.right);
   try {
+    const instructions = "Prioritize accessibility in your answers.";
     const conversation = await harness.service.createConversation({
-      overrides: { model: { provider: "demo", model: "demo-1" } },
+      cwd: home,
+      overrides: { instructions, model: { provider: "demo", model: "demo-1" } },
     });
     await harness.service.send(conversation.id, "Check my activities");
     await harness.service.whenIdle(conversation.id);
     expect(agentCalls).toHaveLength(2);
     const [first, next] = agentCalls;
     const opening = getSystemMessage(first!.items)!;
-    const snapshot = textOf(opening.content);
+    const firstUserIndex = first!.items.findIndex(
+      ({ item }) => item.type === "message" && item.role === "user",
+    );
+    expect(firstUserIndex).toBeGreaterThan(-1);
+    const notices = (items: import("@harness/protocol").ContextItem[]) =>
+      items.flatMap(({ item }) =>
+        item.type === "context" && item.key === "context-notices" ? [textOf(item.content)] : [],
+      );
+    const snapshots = notices(first!.items.slice(firstUserIndex + 1));
+    expect(snapshots).toHaveLength(1);
+    const [snapshot] = snapshots;
     expect(snapshot).toContain("demo/demo-1");
     expect(snapshot).toMatch(/2026-01-15 12:34 UTC[+-]\d\d:\d\d/u);
+    const fixedPrompt = textOf(opening.content);
+    expect(fixedPrompt).toContain(instructions);
+    for (const dynamic of [home, "demo/demo-1", "12:34"])
+      expect(fixedPrompt).not.toContain(dynamic);
     expect(getSystemMessage(next!.items)).toEqual(opening);
     const result = next!.items.findIndex(
       ({ item }) => item.type === "tool_result" && item.callId === "inspect",
     );
     expect(result).toBeGreaterThan(-1);
-    expect(
-      next!.items
-        .slice(result + 1)
-        .some(({ item }) => item.type === "context" && textOf(item.content).includes("12:44")),
-    ).toBe(true);
+    const afterTool = notices(next!.items.slice(result + 1));
+    expect(afterTool).toHaveLength(1);
+    expect(afterTool[0]).toContain("12:44");
+    expect(afterTool[0]).not.toContain("demo/demo-1");
+
+    expect(await harness.service.compact(conversation.id)).toBe("compacted");
+    await harness.service.send(conversation.id, "What next?");
+    await harness.service.whenIdle(conversation.id);
+    expect(agentCalls).toHaveLength(3);
+    const fresh = agentCalls[2]!;
+    expect(textOf(getSystemMessage(fresh.items)!.content)).toBe(fixedPrompt);
+    expect(notices(fresh.items)).toEqual([expect.stringContaining("demo/demo-1")]);
+    expect(notices(fresh.items)[0]).toContain("12:44");
   } finally {
     await harness.close();
     stream.mockRestore();

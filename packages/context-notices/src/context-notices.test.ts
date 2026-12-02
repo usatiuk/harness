@@ -18,13 +18,8 @@ function windowHarness(items: Item[] = []) {
     return textOf(out.flatMap((entry) => (entry.type === "context" ? entry.content : [])));
   };
   return {
-    open: () => {
-      const { content, data } = plugin.systemContext(model);
-      append([{ type: "plugin_data", data }]);
-      return textOf(content);
-    },
-    request: async (input: AgentRequestContext = { model }) =>
-      append(await plugin.contextItems(ctx, { type: "agentRequest", ...input })),
+    request: async (input: Omit<AgentRequestContext, "toolNames"> = { model }) =>
+      append(await plugin.contextItems(ctx, { type: "agentRequest", toolNames: [], ...input })),
     fork: () => windowHarness([...items]),
   };
 }
@@ -41,7 +36,7 @@ afterEach(() => {
 
 it("seeds the opening snapshot and advances clock and model independently", async () => {
   const window = windowHarness();
-  const opening = window.open();
+  const opening = await window.request();
   expect(opening).toContain("fixture/first");
   expect(opening).toContain("2026-11-27 12:00 UTC+00:00");
   vi.setSystemTime("2026-11-27T12:09:59.999Z");
@@ -65,7 +60,7 @@ it("reconciles a local midnight and a timezone change without waiting ten minute
   const zone = vi.spyOn(Date.prototype, "getTimezoneOffset").mockReturnValue(-345);
   vi.setSystemTime("2026-11-27T18:14:59Z");
   const window = windowHarness();
-  expect(window.open()).toContain("2026-11-27 23:59 UTC+05:45");
+  expect(await window.request()).toContain("2026-11-27 23:59 UTC+05:45");
   vi.setSystemTime("2026-11-27T18:15:00Z");
   expect(await window.request()).toContain("2026-11-28 00:00 UTC+05:45");
   zone.mockReturnValue(-330);
@@ -76,7 +71,7 @@ it("reconciles a local midnight and a timezone change without waiting ten minute
 
 it("warns once per active window, independent of later updates or abandoned branches", async () => {
   const window = windowHarness();
-  window.open();
+  await window.request();
   const usage = (estimatedTokens: number) => ({
     model,
     capacity: { estimatedTokens, thresholdTokens: 1000 },
@@ -90,6 +85,7 @@ it("warns once per active window, independent of later updates or abandoned bran
   expect(await window.request(usage(979))).toBe("");
   expect(await sibling.request(usage(950))).toContain("95%");
   const fresh = windowHarness();
-  expect(fresh.open()).toContain("12:11");
-  expect(await fresh.request(usage(980))).toContain("98%");
+  const freshSnapshot = await fresh.request(usage(980));
+  expect(freshSnapshot).toContain("12:11");
+  expect(freshSnapshot).toContain("98%");
 });

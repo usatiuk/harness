@@ -3,6 +3,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { build } from "vite";
 import { createServer, type Server } from "node:http";
 import { fileURLToPath } from "node:url";
+import type { ConversationId, ItemId, TurnId } from "@harness/protocol";
 
 let server: Server;
 let url: string;
@@ -69,6 +70,37 @@ const gap = (page: Page) =>
   page
     .locator(".conversation-scroll")
     .evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop);
+
+test("opening runtime facts are inspectable as context, not chat or system instructions", async ({
+  page,
+}) => {
+  await page.goto(url + "?composer");
+  await page.waitForFunction(() => window.composerFixture !== undefined);
+  await page.evaluate(() => {
+    const item = (seq: number, text: string) => ({
+      id: String(seq) as ItemId,
+      parent: seq === 1 ? null : (String(seq - 1) as ItemId),
+      seq,
+      createdAt: seq,
+      conversationId: "fixture" as ConversationId,
+      turnId: "turn" as TurnId,
+      content: [{ type: "text" as const, text }],
+    });
+    window.composerFixture.loadTranscript([
+      { ...item(1, "Fixture system instructions"), type: "message", role: "system" },
+      { ...item(2, "What time is it?"), type: "message", role: "user" },
+      { ...item(3, "Fixture local time: 12:08"), type: "context", key: "clock" },
+      { ...item(4, "It is 12:08."), type: "message", role: "assistant" },
+    ]);
+  });
+  await expect(page.locator(".cell.user")).toHaveText("What time is it?");
+  await expect(page.locator(".cell.assistant")).toContainText("It is 12:08.");
+  await expect(page.getByText("Fixture system instructions")).toHaveCount(0);
+  const context = page.locator("summary").filter({ hasText: /^Context$/ });
+  await expect(context).toHaveCount(1);
+  await context.click();
+  await expect(page.getByText("Fixture local time: 12:08")).toBeVisible();
+});
 
 test("running turns show Working before their first agent output", async ({ page }) => {
   await page.goto(url + "?composer");

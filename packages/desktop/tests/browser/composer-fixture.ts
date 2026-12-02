@@ -7,8 +7,14 @@ import { createElement as h } from "react";
 import { createRoot } from "react-dom/client";
 import { SessionRouter } from "../../src/session-router.tsx";
 import { Tooltip } from "radix-ui";
-import type { ConversationId, DeliveryIntent, ModelInfo, ImageContent } from "@harness/protocol";
-import { emptyState } from "@harness/client-features/transcript-reducer";
+import type {
+  ConversationId,
+  DeliveryIntent,
+  Item,
+  ModelInfo,
+  ImageContent,
+} from "@harness/protocol";
+import { emptyState, init } from "@harness/client-features/transcript-reducer";
 import { conversationProjectRoot } from "@harness/protocol";
 import { createDesktopRouter } from "../../src/routes.tsx";
 import { createComposerDrafts } from "../../src/composer-drafts.ts";
@@ -84,6 +90,7 @@ declare global {
       showWorkGroups(followingMessages?: number): void;
       splitWorkGroup(withNextWork?: boolean): void;
       seedHistory(): void;
+      loadTranscript(items: Item[]): void;
       seedLongHistory(): void;
       seedCollapsedHistory(): void;
       historyCalls: number;
@@ -1249,6 +1256,11 @@ window.composerFixture = {
   seedLongHistory() {
     window.composerFixture.seedHistory();
     longPages = 3;
+  },
+  loadTranscript(items) {
+    view.state = init(items);
+    view.transcript.update(view.state.cells);
+    changed();
   },
   seedHistory() {
     view.cursor = "older-page";

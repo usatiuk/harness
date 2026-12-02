@@ -10,20 +10,20 @@ import type {
 } from "@harness/protocol";
 import { formatError } from "@harness/protocol";
 import type { SettingsDoc } from "@harness/config";
+import { DEFAULT_CONVERSATION_INSTRUCTIONS } from "@harness/client-features";
 import { App, type SessionMutation } from "./app.tsx";
 import { type CliPlugins } from "./client-plugins.ts";
 import { ResumePicker } from "./resume-picker.tsx";
 import type { CliService } from "./client-harness.ts";
-const INSTRUCTIONS = "You are a helpful coding agent.";
 
 /** Builds the new-conversation top layer; a model-id override always drops the fallback preset. */
 export function launchOverrides(fallback: ModelConfig, requestedModel?: string): SettingsDoc {
   return requestedModel
     ? {
-        instructions: INSTRUCTIONS,
+        instructions: DEFAULT_CONVERSATION_INSTRUCTIONS,
         model: { provider: fallback.provider, model: requestedModel },
       }
-    : { instructions: INSTRUCTIONS };
+    : { instructions: DEFAULT_CONVERSATION_INSTRUCTIONS };
 }
 
 export interface Session {

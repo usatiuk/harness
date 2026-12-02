@@ -1,6 +1,11 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import type { Conversation, PluginDefinition, ServiceProvider } from "@harness/protocol";
+import {
+  textOf,
+  type Conversation,
+  type PluginDefinition,
+  type ServiceProvider,
+} from "@harness/protocol";
 import { executionServiceOf, LocalExecutionContext } from "@harness/execution";
 import { sandboxConfigSchema, type SandboxBackend } from "./config.ts";
 import { DockerExecutionContext } from "./docker.ts";
@@ -31,12 +36,20 @@ function definition(
       let host = nativeHost;
       return {
         id: "sandbox",
-        async windowInstructions(ctx) {
+        async contextItems(ctx, boundary) {
+          if (boundary.type !== "agentRequest") return [];
           const execution = executionServiceOf(ctx);
-          return execution instanceof NativeExecutionContext ||
+          const previous = (await ctx.active()).findLast(
+            (item) => item.type === "context" && item.key === "sandbox",
+          );
+          const text =
             execution instanceof DockerExecutionContext
-            ? [{ type: "text", text: await execution.sandboxInstructions() }]
-            : [];
+              ? await execution.sandboxInstructions(!previous)
+              : execution instanceof NativeExecutionContext
+                ? execution.sandboxInstructions()
+                : "Sandbox backend: none.";
+          if (previous?.type === "context" && textOf(previous.content) === text) return [];
+          return [{ type: "context", key: "sandbox", content: [{ type: "text", text }] }];
         },
         services: (): ServiceProvider[] => [
           {

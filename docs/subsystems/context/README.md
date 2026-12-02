@@ -4,19 +4,38 @@
 
 The active branch supplies one ordered list of model input. Its opening items contain the base system prompt, workspace, and initial project instructions. Subsequent turns append items to that window.
 
-The built-in `context-notices` plugin adds the configured provider/model and
-server-local date, minute, and UTC offset to the opening system message of a
-fresh window. Later logical agent requests append only changes. After ten
+Each new window starts with the conversation's instructions and stable Harness
+rules. New stock CLI and desktop conversations use the same general-purpose
+default; API callers can provide their own instructions. Neither plugins nor
+runtime facts extend the system message. Existing windows keep their original opening.
+
+Runtime guidance uses ordinary `context` items, including its first value.
+Plugins use `contextItems` at window, turn, workspace, tool or logical agent
+request boundaries. The transcript can show these notices without displaying
+the system message. Each source reconciles its own facts; there is no shared
+polling loop.
+
+On the first logical agent request of a fresh window, the `context-notices`
+plugin reports the configured provider/model and server-local date, minute,
+and UTC offset. Later logical agent requests append only changes. After ten
 minutes the clock notice contains just the time and offset; a local date or
 offset change immediately includes the date again. A model change does not
 reset the clock. This uses the model for the request, not an auxiliary model.
 
-Plugins use `systemContext` for content inside the opening system message and
-`contextItems` for separate notices. A logical agent request is one of the
-`contextItems` boundaries, alongside window, turn, workspace, and tool events.
+MCP compares the servers with discoverable tools in the actual request roster
+(direct or callable through code) against its last notice in the active window.
+An empty roster is reported explicitly. This is not a connection health check:
+when configuration or scope takes effect for tool discovery, the notice follows
+that same snapshot. It does not wait for a workspace switch.
 
-If the estimated input reaches 90% of the **effective compaction threshold**,
-the plugin contributes one `Compaction soon` context item per window. This is
+Visible request notices count toward the compaction threshold before they are
+appended. If a new notice would trigger a fold, the engine folds the existing
+history and samples the fresh window instead. Hidden plugin bookkeeping is not
+model input, and a transport retry reuses the captured request.
+
+If the input estimate before adding request notices reaches 90% of the
+**effective compaction threshold**, the plugin contributes one `Compaction soon`
+context item per window. This is
 not the percentage of the raw model window. No warning is added when the
 threshold is unknown or already due. There is no extra model call, UI banner,
 timer, or change to the compaction policy. Ordinary context inspection can

@@ -119,9 +119,10 @@ it("keeps previews ephemeral and finalized phases, reasoning and search hints du
     });
     await client.send(conversation.id, "go");
     await preview;
-    expect((await store.listOwnedItems(conversation.id)).map((item) => item.type)).toEqual([
-      "message",
-      "message",
+    expect(await store.listOwnedItems(conversation.id)).toMatchObject([
+      { type: "message", role: "system" },
+      { type: "context", key: "workspace:" },
+      { type: "message", role: "user" },
     ]);
     expect(JSON.stringify(await client.getItems(conversation.id))).not.toContain("temporary");
     release();

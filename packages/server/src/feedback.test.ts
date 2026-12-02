@@ -334,6 +334,9 @@ it("collects a rich vote case through RPC, queues offline delivery, and retries 
   await harness.service.send(captureConversation.id, "No more capture");
   await harness.service.whenIdle(captureConversation.id);
   expect(await harness.store.getPluginStateSize("model-evidence")).toBe(evidenceBytes);
+  // Disabling prevents new deliveries, but the last vote may still be saving its result.
+  // The disabled retry queues behind that write without attempting another delivery.
+  await client.peer.request(feedbackRetryRequest, {});
   let fileBytes = 0;
   for (const entry of await readdir(join(home, "feedback"), {
     recursive: true,

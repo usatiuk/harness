@@ -12,6 +12,8 @@ import {
 } from "./devcontainer.ts";
 import type { DockerSandboxConfig } from "./config.ts";
 
+export class DockerEnvironmentInactive extends Error {}
+
 export interface DockerOwner {
   emit(status: SandboxStatus): void;
 }
@@ -168,9 +170,11 @@ export class DockerEnvironment {
   async ready(): Promise<Provisioned> {
     await this.#transition;
     if (this.#closed) throw new Error("Docker environment manager is closed");
-    if (this.#removed) throw new Error("Docker environment was removed");
+    if (this.#removed) throw new DockerEnvironmentInactive("Docker environment was removed");
     if (this.#stopped)
-      throw new Error("Docker environment is stopped; reopen the conversation to start it");
+      throw new DockerEnvironmentInactive(
+        "Docker environment is stopped; reopen the conversation to start it",
+      );
     return this.#startProvision();
   }
 

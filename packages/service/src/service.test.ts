@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { conversationOf } from "@harness/protocol";
+import { conversationOf, isKernelEvent } from "@harness/protocol";
 import { z } from "zod";
 import { updateGlobalModel, updateGlobalPluginConfig } from "@harness/config";
 import type { HarnessEvent, Store } from "@harness/protocol";
@@ -182,15 +182,20 @@ describe("HarnessService", () => {
     await service.send(conv.id, "hello");
     await service.whenIdle(conv.id);
 
-    expect(events.map((e) => e.type).filter((t) => t !== "inbox")).toEqual([
+    expect(
+      events
+        .filter((e) => e.type !== "inbox")
+        .map((e) => (isKernelEvent(e) && e.type === "item.appended" ? e.item.type : e.type)),
+    ).toEqual([
       "turn.status",
-      "item.appended",
-      "item.appended",
-      "item.appended",
+      "message",
+      "context",
+      "message",
+      "tool_call",
       "usage.changed",
-      "item.appended",
+      "tool_result",
       "text_delta",
-      "item.appended",
+      "message",
       "usage.changed",
       "usage.changed",
       "turn.status",
@@ -327,12 +332,16 @@ describe("HarnessService", () => {
     await first.send(conv.id, "hello");
     await first.whenIdle(conv.id);
 
+    const original = await first.getItems(conv.id);
+
     // A fresh service attaches to the same store and rehydrates the active chain.
     const second = serviceOn(store, [textStep("welcome back")]);
     expect((await second.getConversation(conv.id))?.id).toBe(conv.id);
     const resumed = await second.getItems(conv.id);
+    expect(resumed).toEqual(original);
     expect(resumed.map((i) => i.type)).toEqual([
       "message",
+      "context",
       "message",
       "tool_call",
       "tool_result",

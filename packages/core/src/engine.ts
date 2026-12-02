@@ -22,7 +22,6 @@ import {
   type NewItem,
   type AgentRequestContext,
   type ConfigResolver,
-  type ContentBlock,
   type ContextBoundary,
   type CodeEvaluator,
   type Conversation,
@@ -54,6 +53,7 @@ import {
   type Observer,
   type InteractionRequest,
   type PluginEvent,
+  type PluginContextItem,
   type RequestMiddlewareContext,
   type Store,
   type ToolCall,
@@ -69,6 +69,7 @@ import {
   evaluatorTool,
   EVALUATOR_NAME,
   modelSchemas,
+  agentRequestTools,
   upfrontTools,
   allowsDirect,
 } from "./code-mode.ts";
@@ -98,6 +99,23 @@ function assertImageInput(provider: ModelProvider, model: ModelConfig, hasImages
 interface DispatchOutcome {
   result: ToolResult;
   completed: boolean;
+}
+
+type ContextNotice = Omit<Extract<PluginContextItem, { type: "context" }>, "data">;
+
+function noticesReachThreshold(
+  capacity: AgentRequestContext["capacity"],
+  contributions: ItemAppend[] | undefined,
+): boolean {
+  if (!capacity || !contributions?.length) return false;
+  const items = contributions
+    .flat()
+    .flatMap((item) => (item.type === "context" ? [{ fromLog: true as const, item }] : []));
+  return (
+    items.length > 0 &&
+    capacity.estimatedTokens + estimateContextTokens({ tools: [], items }) >=
+      capacity.thresholdTokens
+  );
 }
 
 export type DeactivationResult = { status: "busy" } | { status: "deactivated" };
@@ -1284,7 +1302,7 @@ export class Engine {
         const active = compactedWindow(await this.store.listActiveItems(conversation.id));
         if (!active.length)
           await this.#appendBatch([
-            this.#buildWindowOpening(conversation, turn.id, conversation.config.instructions),
+            this.#buildSystemMessage(conversation, turn.id, conversation.config.instructions),
           ]);
         await this.#notifyTurnStart(conversation, turn.id);
         toolSet = await this.#resolveTools(conversation, runtime);
@@ -1292,7 +1310,6 @@ export class Engine {
           conversation,
           turn.id,
           runtime,
-          toolSet,
           active,
           active.every((item) => item.turnId === null),
         );
@@ -1409,7 +1426,8 @@ export class Engine {
     toolSet: ToolSet,
   ): Promise<void> {
     const provider = this.host.providers.get(conversation.config.model.provider);
-    let toolSchemas = modelSchemas(toolSet, conversation.config.tools?.mode ?? "hybrid");
+    const mode = conversation.config.tools?.mode ?? "hybrid";
+    let requestTools = agentRequestTools(toolSet, mode);
     const pricing = this.#pricingFor(conversation.config.model);
     let recoveredOverflow = false;
     let compactedBeforeAttempt = false;
@@ -1421,23 +1439,29 @@ export class Engine {
         conversation = current;
         toolSet = await this.#resolveTools(conversation, runtime);
         const active = compactedWindow(await this.store.listActiveItems(conversation.id));
-        const context = await this.#windowContext(
-          conversation,
-          turnId,
-          runtime,
-          toolSet,
-          active,
-          false,
-        );
+        const context = await this.#windowContext(conversation, turnId, runtime, active, false);
         signal.throwIfAborted();
         await this.#appendBatch(context);
-        toolSchemas = modelSchemas(toolSet, conversation.config.tools?.mode ?? "hybrid");
+        requestTools = agentRequestTools(toolSet, mode);
       }
       const active = compactedWindow(await this.store.listActiveItems(conversation.id));
-      const draft = await this.#assembleContext(conversation, toolSchemas, active);
+      const draft = await this.#assembleContext(conversation, requestTools.schemas, active);
       if (provider.providerOptions !== undefined) draft.providerOptions = provider.providerOptions;
       const capacity = await this.#contextCapacity(conversation, draft);
-      if (capacity.shouldCompact && !compactedBeforeAttempt) {
+      const requestNotices = () =>
+        this.#contextItems(runtime, turnId, async () => active, {
+          type: "agentRequest",
+          toolNames: requestTools.names,
+          model: conversation.config.model,
+          ...(capacity.belowThreshold && { capacity: capacity.belowThreshold }),
+        });
+      // Don't sample an already-due window. Otherwise stage its notices: a large roster
+      // can push the candidate over threshold, but was not delivered on the old window.
+      const staged = capacity.shouldCompact ? undefined : await requestNotices();
+      if (
+        !compactedBeforeAttempt &&
+        (capacity.shouldCompact || noticesReachThreshold(capacity.belowThreshold, staged))
+      ) {
         const folded = await this.#compact(
           "threshold",
           conversation,
@@ -1453,11 +1477,7 @@ export class Engine {
           continue;
         }
       }
-      const contributions = await this.#contextItems(runtime, turnId, async () => active, {
-        type: "agentRequest",
-        model: conversation.config.model,
-        ...(capacity.belowThreshold && { capacity: capacity.belowThreshold }),
-      });
+      const contributions = staged ?? (await requestNotices());
       signal.throwIfAborted();
       if (contributions.length) {
         for (const item of await this.#appendBatch(contributions)) {
@@ -2507,8 +2527,6 @@ export class Engine {
       estimate =
         row.usage.inputTokens +
         estimateContextTokens({
-          conversationId: build.conversationId,
-          purpose: "estimate",
           tools: [],
           items: build.items.slice(prior.items.length),
         });
@@ -2576,8 +2594,8 @@ export class Engine {
 
     const config = await this.resolveConfig(conversation);
     const opening = [
-      this.#buildWindowOpening(conversation, turnId, config.instructions),
-      ...(await this.#windowContext(conversation, turnId, runtime, toolSet, [], true)),
+      this.#buildSystemMessage(conversation, turnId, config.instructions),
+      ...(await this.#windowContext(conversation, turnId, runtime, [], true)),
     ];
     const carry: NewItem[] = [];
     const ctx = {
@@ -2681,21 +2699,25 @@ export class Engine {
     turnId: TurnId,
     active: () => Promise<Item[]>,
     boundary: ContextBoundary,
+    engineNotices: ContextNotice[] = [],
   ): Promise<ItemAppend[]> {
     const conversationId = runtime.conversation.id;
     const ctx = { active, service: (key: string) => this.#service(runtime, key) };
-    const items: ItemAppend[] = [];
+    const visible = (notice: ContextNotice) => ({ ...notice, conversationId, turnId });
+    const items: ItemAppend[] = engineNotices.map(visible);
     for (const plugin of this.host.plugins) {
       for (const item of (await plugin.contextItems?.(ctx, boundary)) ?? []) {
         if (item.type === "plugin_data") {
           items.push({ ...item, conversationId, turnId, plugin: plugin.id });
         } else {
           const { data, ...notice } = item;
-          const visible = { ...notice, conversationId, turnId };
           items.push(
             data === undefined
-              ? visible
-              : [visible, { type: "plugin_data", plugin: plugin.id, conversationId, turnId, data }],
+              ? visible(notice)
+              : [
+                  visible(notice),
+                  { type: "plugin_data", plugin: plugin.id, conversationId, turnId, data },
+                ],
           );
         }
       }
@@ -2707,7 +2729,6 @@ export class Engine {
     conversation: Conversation,
     turnId: TurnId | null,
     instructions: string,
-    extra: ContentBlock[] = [],
   ): NewItem {
     return {
       conversationId: conversation.id,
@@ -2720,87 +2741,30 @@ export class Engine {
           type: "text",
           text: "Cite sources using Markdown links. Apply the latest AGENTS.md notice for each source and scope, including removals.",
         },
-        ...extra,
       ],
     };
-  }
-
-  #buildWindowOpening(
-    conversation: Conversation,
-    turnId: TurnId,
-    instructions: string,
-  ): ItemAppend {
-    const contributions = this.host.plugins.flatMap((plugin) =>
-      plugin.systemContext
-        ? [{ plugin: plugin.id, ...plugin.systemContext(conversation.config.model) }]
-        : [],
-    );
-    const base = this.#buildSystemMessage(
-      conversation,
-      turnId,
-      instructions,
-      contributions.flatMap(({ content }) => content),
-    );
-    return contributions.length
-      ? [
-          base,
-          ...contributions.map(({ plugin, data }): NewItem => ({
-            conversationId: conversation.id,
-            turnId,
-            type: "plugin_data",
-            plugin,
-            data,
-          })),
-        ]
-      : base;
   }
 
   async #windowContext(
     conversation: Conversation,
     turnId: TurnId,
     runtime: Runtime,
-    scopedTools: ToolSet,
     active: Item[],
     opening: boolean,
   ): Promise<ItemAppend[]> {
     const key = "workspace:" + (conversation.workspaceRoot ?? "");
     const previous = active.findLast(
-      (item) => item.type === "context" && item.key.startsWith("workspace:"),
+      (item): item is Extract<Item, { type: "context" }> =>
+        item.type === "context" && item.key.startsWith("workspace:"),
     );
-    const needsWorkspace =
-      (conversation.workspaceRoot !== null ||
-        this.host.plugins.some((plugin) => plugin.windowInstructions)) &&
-      (previous?.type !== "context" || previous.key !== key);
-    const items: NewItem[] = [];
+    const needsWorkspace = previous?.key !== key;
+    const items: ContextNotice[] = [];
     if (needsWorkspace) {
-      const mode = conversation.config.tools?.mode ?? "hybrid";
-      const sourceContext = {
-        service: (key: string) => this.#service(runtime, key),
-        toolNames: scopedTools
-          .schemas()
-          .filter(
-            (schema) =>
-              allowsDirect(scopedTools, schema.name, mode) ||
-              scopedTools.exposes(schema.name, "code"),
-          )
-          .map((schema) => schema.name),
-      };
-      const sourceInstructions = (
-        await Promise.all(
-          this.host.plugins.flatMap((plugin) =>
-            plugin.windowInstructions ? [plugin.windowInstructions(sourceContext)] : [],
-          ),
-        )
-      ).flat();
-
-      const previousRoot =
-        previous?.type === "context" ? previous.key.slice("workspace:".length) : "";
+      const previousRoot = previous?.key.slice("workspace:".length);
       const location = conversation.workspaceRoot
         ? `Current working directory: ${conversation.workspaceRoot}.`
         : "No workspace directory is active.";
       items.push({
-        conversationId: conversation.id,
-        turnId,
         type: "context",
         key,
         content: [
@@ -2817,12 +2781,11 @@ export class Engine {
                 ? " Original checkout: " + conversation.originalWorkspaceRoot
                 : ""),
           },
-          ...sourceInstructions,
         ],
       });
     }
     const type = opening ? "window" : needsWorkspace ? "workspace" : "turn";
-    return [...items, ...(await this.#contextItems(runtime, turnId, async () => active, { type }))];
+    return this.#contextItems(runtime, turnId, async () => active, { type }, items);
   }
   async #assembleContext(
     conversation: Conversation,

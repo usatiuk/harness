@@ -18,6 +18,7 @@ import {
   type Item,
   type ToolMode,
   type ModelRequest,
+  type ConversationId,
 } from "@harness/protocol";
 import { McpRuntime, mcpConfigSchema } from "./index.ts";
 import { fixtureSchema, httpFixture } from "./testing-fixture.ts";
@@ -137,6 +138,83 @@ const nested = (items: Item[]) =>
       item.type === "tool_result" && Boolean(item.parentCallId),
   );
 
+it("keeps notices in sync with discoverable MCP servers in the same workspace", async () => {
+  const fixture = await httpFixture();
+  const store = new InMemoryStore();
+  let id: ConversationId | undefined;
+  const check = async (servers: string[], attempt: number) => {
+    const runtime = new McpRuntime(
+      {
+        servers: Object.fromEntries(
+          servers.map((server) => [server, { transport: { type: "http", url: fixture.url } }]),
+        ),
+      },
+      new MemorySecretStore(),
+    );
+    const callId = `describe-${attempt}`;
+    const tool = "mcp_one_mutate";
+    const fake = new FakeProvider([
+      toolStep(callId, "tool_describe", { name: tool }),
+      textStep("done"),
+    ]);
+    const requests: ModelRequest[] = [];
+    const stream = fake.stream.bind(fake);
+    const service = new HarnessService({
+      store,
+      home: "/nonexistent-mcp-test-home",
+      codeEvaluator: new QuickJsEvaluator(),
+      defaults: { model: { provider: "fake", model: "fake-1" } },
+      plugins: [
+        runtime.plugin(),
+        {
+          id: "fake",
+          providers: () => [
+            Object.assign(fake, {
+              stream(request: ModelRequest) {
+                requests.push(request);
+                return stream();
+              },
+            }),
+          ],
+        },
+      ],
+    });
+    try {
+      await runtime.initialize();
+      id ??= (await service.createConversation({ cwd: process.cwd() })).id;
+      await service.send(id, "check");
+      await service.whenIdle(id);
+      const items = await service.getItems(id);
+      expect(requests).toHaveLength(2);
+      for (const request of requests) {
+        const notices = request.items.flatMap(({ item }) =>
+          item.type === "context" && item.key === "mcp" ? [textOf(item.content)] : [],
+        );
+        expect(notices).toHaveLength(attempt);
+        expect(notices.at(-1)).toContain(
+          servers.length
+            ? `Available MCP servers: ${servers.slice().sort().join(", ")}.`
+            : "No MCP servers",
+        );
+      }
+      expect(
+        items.find((item) => item.type === "tool_result" && item.callId === callId),
+      ).toMatchObject({ status: servers.includes("one") ? "ok" : "error" });
+    } finally {
+      if (id) await service.deactivateSession(id, { force: true });
+      await runtime.close();
+    }
+  };
+  try {
+    await check([], 1);
+    await check(["two", "one"], 2);
+    await check(["two"], 3);
+    await check([], 4);
+  } finally {
+    await fixture.close();
+  }
+});
+
 it("discovers raw names from a real stdio process, preserves JSON Schema and credentials, and executes only through eval", async () => {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), "mcp-stdio-")));
   const config = mcpConfigSchema.parse({
@@ -173,11 +251,6 @@ it("discovers raw names from a real stdio process, preserves JSON Schema and cre
     expect(tool.input).toMatchObject({ kind: "json-schema", schema: fixtureSchema });
     expect(tool.name).toBe("mcp_local_echo/with spaces");
     expect(tool.exposure).toEqual({ direct: false, code: true });
-    const source = runtime.plugin().create({ get: async <C>() => ({}) as C }).windowInstructions!;
-    expect(await source({ service: () => undefined, toolNames: [] })).toEqual([]);
-    expect(textOf(await source({ service: () => undefined, toolNames: [tool.name] }))).toContain(
-      "Available MCP servers: local",
-    );
     for (const mode of ["hybrid", "code-only"] as const) {
       const requests: ModelRequest[] = [];
       const items = await execute(
@@ -379,7 +452,7 @@ it("resolves global/server/exact-tool policies in both modes, including scoped c
             ),
           )?.status,
         ).toBe("error");
-        expect(textOf(requestGuidance(emptyScope[0]))).not.toContain("Available MCP servers:");
+        expect(textOf(requestGuidance(emptyScope[0]))).toContain("No MCP servers");
         expect(fixture.calls.length - before).toBe(test.expected === "ok" ? 2 : 0);
       } finally {
         await runtime.close();

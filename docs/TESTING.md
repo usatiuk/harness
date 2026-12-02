@@ -2085,8 +2085,15 @@ by the boundary actually exercised:
 - Context-notice tests use a controlled server clock for ten-minute boundaries,
   midnight, fractional offsets, model changes and warning thresholds. A composed
   server regression advances the clock during a tool step and checks the actual
-  opening system message, stable prefix, and ordered time update received by
-  the demo adapter. It needs no external provider credentials.
+  static opening system message, separate initial notice, ordered time update,
+  and fresh snapshot after compaction received by the demo adapter. It needs no
+  external provider credentials. A desktop browser regression loads a canonical
+  history fixture and opens the initial notice in the rendered transcript; the system
+  instructions do not appear as a chat message.
+- MCP tests compare notices against actual scoped tool discovery, including
+  catalog changes over loopback HTTP with the same conversation and workspace.
+  Sandbox tests exercise service requests across a stop, rebuild and switch to
+  unconfined execution using mocked Docker provisioning and command results.
 - Family/activity tests cover names/slugs and canonical fallbacks, ambiguity,
   owner isolation, collection/restart, direct/eval contracts, briefing and ordinary
   no-UUID presentation. Public-server dismissal coverage filters before paging,

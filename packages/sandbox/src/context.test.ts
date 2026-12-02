@@ -9,7 +9,13 @@ import { HarnessService } from "@harness/service";
 import { InMemoryStore } from "@harness/store";
 import { FakeProvider, textStep, unusedCodeEvaluator } from "@harness/testkit";
 
-const state = vi.hoisted(() => ({ root: "", exitCode: 0, exec: [] as string[] }));
+const state = vi.hoisted(() => ({
+  root: "",
+  folder: "/workspaces/project",
+  exitCode: 0,
+  exec: [] as string[],
+  probes: 0,
+}));
 vi.mock("@microsoft/mxc-sdk/v1", async (original) => ({
   ...(await original<typeof import("@microsoft/mxc-sdk/v1")>()),
   getAvailableBackends: () => [{ backend: "processcontainer" }],
@@ -25,12 +31,15 @@ vi.mock("./devcontainer.ts", async (original) => ({
   provisionDevcontainer: async () => ({
     containerId: "container",
     remoteUser: "developer",
-    remoteWorkspaceFolder: "/workspaces/project",
+    remoteWorkspaceFolder: state.folder,
   }),
+  removeSandbox: async () => 1,
+  stopSandbox: async () => 1,
 }));
 vi.mock("./docker-cli.ts", () => ({
   captureText: async (_bin: string, args: string[]) => {
     state.exec = args;
+    if (args.includes("-w")) state.probes++;
     return { stdout: "", stderr: "", exitCode: state.exitCode };
   },
 }));
@@ -38,14 +47,13 @@ const { sandboxPlugin } = await import("./plugin.ts");
 const { NativeExecutionContext } = await import("./native.ts");
 const { DockerExecutionContext } = await import("./docker.ts");
 const plugin = sandboxPlugin.create({ get: async <C>() => ({}) as C });
-const source = plugin.windowInstructions!;
-const instructions = async (execution: unknown) =>
-  textOf(
-    await source({
-      service: () => execution,
-      toolNames: [],
-    }),
+const instructions = async (execution: unknown) => {
+  const items = await plugin.contextItems!(
+    { service: () => execution, active: async () => [] },
+    { type: "agentRequest", model: { provider: "fake", model: "fake" }, toolNames: [] },
   );
+  return textOf(items.flatMap((item) => (item.type === "context" ? item.content : [])));
+};
 const roots: string[] = [];
 async function workspace() {
   const root = await realpath(await mkdtemp(join(tmpdir(), "harness-sandbox-context-")));
@@ -53,30 +61,23 @@ async function workspace() {
   return root;
 }
 afterEach(async () => {
+  state.folder = "/workspaces/project";
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
 describe("active sandbox instructions", () => {
-  it("omits sandbox context for an unconfined execution service", async () => {
-    expect(await instructions(new LocalExecutionContext(null))).toBe("");
+  it("identifies an unconfined execution service", async () => {
+    expect(await instructions(new LocalExecutionContext(null))).toContain("none");
   });
 
-  it.skipIf(process.platform !== "linux")(
-    "uses active native permissions and temporary lifetime",
-    async () => {
-      const root = await workspace();
-      const text = await instructions(
-        new NativeExecutionContext(root, { workspaceWrite: false, network: false }),
-      );
-      expect(text).toContain(`Workspace: ${root} (read-only)`);
-      expect(text).toContain("network access: disabled");
-      expect(text).toContain("outside writable paths are read-only");
-      expect(text).toContain("shared across commands and workspaces");
-      expect(text).toContain("A server restart selects a fresh directory");
-      expect(text).toContain("documented escalation mechanism");
-      expect(text).not.toContain("sandbox_permissions");
-    },
-  );
+  it("reports the active native filesystem and network permissions", async () => {
+    const root = await workspace();
+    const text = await instructions(
+      new NativeExecutionContext(root, { workspaceWrite: false, network: false }),
+    );
+    expect(text).toContain(`Workspace: ${root} (read-only)`);
+    expect(text).toContain("network access: disabled");
+  });
 
   it.each([0, 1])(
     "reports mapped Docker workspace and actual access (exit %s)",
@@ -122,9 +123,11 @@ describe("active sandbox instructions", () => {
     }
   });
 
-  it("includes active sandbox context in the actual model request", async () => {
-    const root = await workspace();
-    const fake = new FakeProvider([textStep("done")]);
+  it("refreshes guidance after a Docker rebuild or backend switch without probing unchanged turns", async () => {
+    const root = (state.root = await workspace());
+    state.exitCode = 0;
+    state.probes = 0;
+    const fake = new FakeProvider(Array.from({ length: 6 }, () => textStep("done")));
     const stream = fake.stream.bind(fake);
     const requests: ModelRequest[] = [];
     const provider: ModelProvider = Object.assign(fake, {
@@ -144,16 +147,44 @@ describe("active sandbox instructions", () => {
       overrides: {
         model: { provider: "fake", model: "fake" },
         plugins: {
-          sandbox: { backend: "native", native: { workspaceWrite: true, network: true } },
+          sandbox: { backend: "docker" },
         },
       },
     });
     try {
       await service.send(conversation.id, "go");
       await service.whenIdle(conversation.id);
-      expect(requests).toHaveLength(1);
-      expect(textOf(requestGuidance(requests[0]))).toContain(`Workspace: ${root} (writable)`);
-      expect(textOf(requestGuidance(requests[0]))).toContain("network access: enabled");
+      await service.send(conversation.id, "continue");
+      await service.whenIdle(conversation.id);
+      expect(state.probes).toBe(1);
+      expect(requests).toHaveLength(2);
+      expect(textOf(requestGuidance(requests[1]))).toContain("/workspaces/project (writable");
+      const execution = service.service(conversation.id, "execution");
+      if (!(execution instanceof DockerExecutionContext)) throw new Error("expected Docker");
+      await execution.stop();
+      await service.send(conversation.id, "just reply in chat");
+      await service.whenIdle(conversation.id);
+      state.folder = "/workspaces/rebuilt";
+      await execution.rebuild();
+      await service.send(conversation.id, "inspect rebuilt workspace");
+      await service.whenIdle(conversation.id);
+      expect(state.probes).toBe(2);
+      await service.setPluginConfig(conversation.id, "sandbox", { backend: "none" });
+      await service.deactivateSession(conversation.id, { force: true });
+      await service.prepare(conversation.id);
+      for (const prompt of ["check new backend", "continue"]) {
+        await service.send(conversation.id, prompt);
+        await service.whenIdle(conversation.id);
+      }
+      expect(requests).toHaveLength(6);
+      const notices = requests[5]!.items.flatMap(({ item }) =>
+        item.type === "context" && item.key === "sandbox" ? [textOf(item.content)] : [],
+      );
+      expect(notices).toHaveLength(4);
+      expect(notices[0]).toContain("/workspaces/project (writable");
+      expect(notices[1]).toContain("stopped");
+      expect(notices[2]).toContain("/workspaces/rebuilt (writable");
+      expect(notices[3]).toContain("none");
     } finally {
       await service.deactivateSession(conversation.id, { force: true });
     }

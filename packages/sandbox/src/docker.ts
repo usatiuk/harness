@@ -17,6 +17,7 @@ import {
 } from "./container-shell.ts";
 import { type Provisioned } from "./devcontainer.ts";
 import {
+  DockerEnvironmentInactive,
   DockerEnvironmentPool,
   type DockerEnvironment,
   type DockerOwner,
@@ -39,6 +40,7 @@ export class DockerExecutionContext implements ExecutionContext {
   readonly shellKind = "bash" as const;
   readonly #environment: Promise<DockerEnvironment> | undefined;
   #resolvedEnvironment: DockerEnvironment | undefined;
+  #workspaceAccess?: { handle: Provisioned; workspace: string; exitCode: number; stderr: string };
   readonly #owner: DockerOwner;
   readonly #lifetime = new AbortController();
   readonly #processes = new Set<SpawnedProcess>();
@@ -82,24 +84,35 @@ export class DockerExecutionContext implements ExecutionContext {
     await this.#whileOpen(containerShellEnvironment(handle, this.shellTimeoutMs), signal);
   }
 
-  async sandboxInstructions(): Promise<string> {
-    const result = await this.#withRetry(async (handle) => {
-      const workspace = this.#workspaceFolder(handle);
-      return {
-        ...(await captureText("docker", [...this.#exec(handle), "test", "-w", workspace], {
-          signal: this.#lifetime.signal,
-        })),
-        workspace,
-      };
-    });
-    if ((result.exitCode !== 0 && result.exitCode !== 1) || result.stderr.trim() !== "")
-      this.#fail("check workspace access", result.workspace, result);
-    return [
-      "Sandbox backend: Docker (dev container).",
-      `Tool workspace: ${result.workspace} (${result.exitCode === 0 ? "writable" : "not writable"} as the container user). Host workspace ${this.workspaceRoot} maps here.`,
-      "Tools execute inside the dev container. Its /tmp is shared between commands; its lifetime follows the container filesystem and mount configuration. Do not rely on it surviving container restart or rebuild.",
-      "Host escape is unavailable for Docker tools.",
-    ].join("\n");
+  async sandboxInstructions(refresh: boolean): Promise<string> {
+    try {
+      const result = await this.#withRetry(async (handle) => {
+        // Rebuilds and recovery can replace the container underneath this execution view.
+        if (!refresh && this.#workspaceAccess?.handle === handle) return this.#workspaceAccess;
+        const workspace = this.#workspaceFolder(handle);
+        return {
+          ...(await captureText("docker", [...this.#exec(handle), "test", "-w", workspace], {
+            signal: this.#lifetime.signal,
+          })),
+          workspace,
+          handle,
+        };
+      });
+      if ((result.exitCode !== 0 && result.exitCode !== 1) || result.stderr.trim() !== "")
+        this.#fail("check workspace access", result.workspace, result);
+      this.#workspaceAccess = result;
+      return [
+        "Sandbox backend: Docker (dev container).",
+        `Tool workspace: ${result.workspace} (${result.exitCode === 0 ? "writable" : "not writable"} as the container user). Host workspace ${this.workspaceRoot} maps here.`,
+        "Tools execute inside the dev container. Its /tmp is shared between commands; its lifetime follows the container filesystem and mount configuration. Do not rely on it surviving container restart or rebuild.",
+        "Host escape is unavailable for Docker tools.",
+      ].join("\n");
+    } catch (error) {
+      // An explicit stop disables Docker I/O, not the conversation.
+      if (error instanceof DockerEnvironmentInactive)
+        return `Sandbox backend: Docker. ${error.message}.`;
+      throw error;
+    }
   }
 
   async read(path: string, range?: ByteRange): Promise<Uint8Array> {
