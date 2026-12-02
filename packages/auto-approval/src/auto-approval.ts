@@ -379,6 +379,7 @@ function autoApprovalMiddleware(
               const result = await reviewRead(
                 readTool.execute(input, {
                   conversationId: ctx.conversation.id,
+                  requestHead: source.id,
                   callId: call.callId,
                   signal,
                   service: (key) => ctx.service(key),

@@ -31,6 +31,7 @@ function ctxWith(
   return {
     conversationId: "conv" as ConversationId,
     callId: "call_0",
+    requestHead: "head" as ToolMiddlewareContext["requestHead"],
     signal: new AbortController().signal,
     service: (key) => (key === "execution" ? execution : undefined),
     toolMeta: () => undefined,

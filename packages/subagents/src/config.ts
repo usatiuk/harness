@@ -29,7 +29,7 @@ export const DEFAULT_AGENTS: AgentDef[] = [
   {
     name: "general",
     description:
-      "Substantive independent work — a fresh, isolated context to plan, act, and verify; do small work directly.",
+      "Substantive independent work — plan, act, and verify in a separate conversation; do small work directly.",
     systemPrompt:
       "You are a general-purpose coding agent. Complete the assigned task autonomously using the " +
       "available tools: make a plan, carry it out, verify the result, then report a concise summary. Do small work directly; delegate only useful independent work, " +

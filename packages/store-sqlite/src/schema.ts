@@ -103,7 +103,7 @@ interface ModelUsageTable {
 
 // Forward FK refs are legal in SQLite (checked at DML, not DDL), so the mutual
 // conversations⇄items cycle needs no ordering or DEFERRABLE — the append order satisfies
-// every FK (item before head advances; head starts NULL). The only delete
+// every FK (a non-null head always points to an already inserted item). The only delete
 // (deleteConversationIfEmpty) targets rows nothing references, so plain REFERENCES still holds.
 const WORKTREE_SCHEMA = `CREATE TABLE managed_worktrees (
   path TEXT PRIMARY KEY, repository TEXT NOT NULL, created_at INTEGER NOT NULL

@@ -203,6 +203,7 @@ export class HarnessService implements ConversationRunner {
       ...(options.parentId !== undefined
         ? {
             parentId: options.parentId,
+            ...(options.initialHead !== undefined && { initialHead: options.initialHead }),
             ...(options.childState && { childState: options.childState }),
           }
         : {}),

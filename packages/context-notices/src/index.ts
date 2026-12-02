@@ -1,11 +1,12 @@
-import type {
-  AgentRequestContext,
-  ContentBlock,
-  Plugin,
-  PluginContextItem,
+import {
+  WINDOW_STATUS_KEY,
+  type AgentRequestContext,
+  type ContentBlock,
+  type Plugin,
+  type PluginContextItem,
 } from "@harness/protocol";
 
-const id = "context-notices";
+const id = WINDOW_STATUS_KEY;
 const minute = 60_000;
 
 // Each record describes only what the model has actually been told in this window.

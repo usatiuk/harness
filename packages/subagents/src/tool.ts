@@ -17,11 +17,12 @@ export class SubagentTool implements Tool<z.infer<typeof subagentArgs>> {
   readonly input = { kind: "function" as const, schema: subagentArgs };
   constructor(private readonly definition: SubagentsDefinition) {}
 
-  async execute(args: z.infer<typeof subagentArgs>, ctx: ToolContext) {
+  async execute({ context, ...args }: z.infer<typeof subagentArgs>, ctx: ToolContext) {
     try {
       const child = await this.definition.spawn({
         ...args,
         parent: ctx.conversationId,
+        initialHead: context === "fresh" ? null : ctx.requestHead,
         callId: ctx.callId,
         signal: ctx.signal,
       });

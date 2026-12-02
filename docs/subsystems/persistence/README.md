@@ -55,6 +55,8 @@ messages; there is no second inbox to replay on reopen.
 Forks share immutable ancestry: `forkConversation` creates one independent record
 whose head is the selected user message's parent, including null for a first
 message. Its optional fork origin is provenance, separate from runtime children.
+A child can likewise start at an existing head, inserted atomically with its
+ownership record. That shared prefix is not local history for creation rollback.
 Schema 9 adds nullable fork origin to existing databases. Item IDs are global;
 `getItem` and bounded ancestor reads cross creating-conversation ownership. Head
 updates accept any existing item. `listOwnedItems` reads a creating conversation's

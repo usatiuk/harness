@@ -54,6 +54,11 @@ Each turn then:
    dispatch valid calls or fail a terminal-error outcome, then finish the turn and
    drain queued work.
 
+Every dispatched tool receives the durable conversation head of its originating
+model request (`ToolContext.requestHead`). This includes per-request context
+contributions but excludes all output of that request. Sibling calls and nested
+evaluator calls share the same head, even when earlier calls have already finished.
+
 `interrupt` aborts the active provider stream and tools. Partial model output is
 kept, every persisted call remains paired, and non-empty interrupt content seeds
 the next turn. A failure ends only its turn; it does not stop the process or

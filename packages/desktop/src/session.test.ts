@@ -430,6 +430,7 @@ it("opens a live child with its own identity, snapshot and final transcript whil
     await store.updateTurn(parentTurn.id, "completed");
     const parent = await desktop.load(root.id);
     const child = await subagents.spawn({
+      initialHead: null,
       parent: root.id as ConversationId,
       callId: "child",
       agent: "explore",

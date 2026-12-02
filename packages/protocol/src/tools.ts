@@ -1,6 +1,6 @@
 import { z, type ZodType } from "zod";
 import type { ContentBlock } from "./content.ts";
-import type { ConversationId } from "./ids.ts";
+import type { ConversationId, ItemId } from "./ids.ts";
 import type { ToolGrammar } from "./model.ts";
 import type { PluginEvent } from "./events.ts";
 import type { InteractionRequest, RequestOptions } from "./requests.ts";
@@ -77,6 +77,8 @@ export interface ConversationScope {
 /** Per-call environment handed to a tool. */
 export interface ToolContext extends ConversationScope {
   conversationId: ConversationId;
+  /** Durable conversation head for the originating request, before any output or nested call. */
+  readonly requestHead: ItemId;
   /** This call's id (`ToolCall.callId`); lets a tool correlate state it registers for itself. */
   callId: string;
   signal: AbortSignal;

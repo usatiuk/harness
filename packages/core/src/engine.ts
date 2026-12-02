@@ -9,6 +9,7 @@ import {
   ContentInputError,
   ModelInvocationFailure,
   TransientModelFailure,
+  WINDOW_STATUS_KEY,
   conversationOf,
   costOf,
   errorResult,
@@ -98,6 +99,22 @@ function assertImageInput(provider: ModelProvider, model: ModelConfig, hasImages
 interface DispatchOutcome {
   result: ToolResult;
   completed: boolean;
+}
+
+/** A child keeps prior dialogue and project notices, not the earlier agent's role or tool guidance. */
+function scopedWindow(active: Item[]): Item[] {
+  const opening = active.findLastIndex((item) => item.type === "message" && item.role === "system");
+  if (opening <= 0) return active;
+  return [
+    active[opening]!,
+    ...active.filter((item, i) => {
+      if (i >= opening) return i !== opening;
+      if (item.type === "message") return item.role !== "system";
+      if (item.type === "context")
+        return item.key !== WINDOW_STATUS_KEY && !item.key.startsWith("workspace:");
+      return true;
+    }),
+  ];
 }
 
 export type DeactivationResult = { status: "busy" } | { status: "deactivated" };
@@ -451,7 +468,9 @@ export class Engine {
     runtime.controller = controller;
     try {
       if (controller.signal.aborted) throw new TurnAborted();
-      if ((await this.store.listActiveItems(conversationId)).length === 0) return "noop";
+      const record = await this.store.getConversation(conversationId);
+      if (!record) throw new Error(`missing conversation ${conversationId}`);
+      if (record.head === null) return "noop";
       if (controller.signal.aborted) throw new TurnAborted();
       const turn = await this.store.createTurn(conversation.id);
       runtime.currentTurnId = turn.id;
@@ -462,13 +481,17 @@ export class Engine {
         status: "running",
       });
       try {
-        await this.#notifyTurnStart(conversation, turn.id);
-        const provider = this.host.providers.get(conversation.config.model.provider);
-        provider.validateConfig(conversation.config.model);
-        const toolSet = await this.#resolveTools(conversation, runtime);
+        const { toolSet, active } = await this.#prepareTurnWindow(
+          conversation,
+          turn.id,
+          runtime,
+          controller.signal,
+          "compact",
+        );
         const build = await this.#assembleContext(
           conversation,
           modelSchemas(toolSet, conversation.config.tools?.mode ?? "hybrid"),
+          active,
         );
         const folded = await this.#compact(
           "manual",
@@ -478,6 +501,7 @@ export class Engine {
           runtime,
           toolSet,
           build,
+          active.at(-1)?.id,
           (await this.#contextCapacity(conversation, build)).compactionOutputLimit,
         );
         await this.store.updateTurn(turn.id, "completed");
@@ -1281,23 +1305,13 @@ export class Engine {
     try {
       let toolSet: ToolSet;
       try {
-        const active = compactedWindow(await this.store.listActiveItems(conversation.id));
-        if (!active.length)
-          await this.#appendBatch([
-            this.#buildWindowOpening(conversation, turn.id, conversation.config.instructions),
-          ]);
-        await this.#notifyTurnStart(conversation, turn.id);
-        toolSet = await this.#resolveTools(conversation, runtime);
-        const context = await this.#windowContext(
+        ({ toolSet } = await this.#prepareTurnWindow(
           conversation,
           turn.id,
           runtime,
-          toolSet,
-          active,
-          active.every((item) => item.turnId === null),
-        );
-        controller.signal.throwIfAborted();
-        await this.#appendBatch(context);
+          controller.signal,
+          "agent",
+        ));
       } catch (error) {
         for (const delivery of batch) {
           const item = await this.#appendDelivery(conversation, turn.id, delivery);
@@ -1446,6 +1460,7 @@ export class Engine {
           runtime,
           toolSet,
           draft,
+          active.at(-1)?.id,
           capacity.compactionOutputLimit,
         );
         if (folded) {
@@ -1459,12 +1474,15 @@ export class Engine {
         ...(capacity.belowThreshold && { capacity: capacity.belowThreshold }),
       });
       signal.throwIfAborted();
+      let requestHead = active.at(-1)?.id;
       if (contributions.length) {
         for (const item of await this.#appendBatch(contributions)) {
+          requestHead = item.id;
           const visible = modelHistoryItem(item);
           if (visible) draft.items.push({ item: visible, fromLog: true });
         }
       }
+      if (!requestHead) throw new Error("agent request has no durable history");
       const build = await this.store.recordContextBuild(draft);
       const request: ModelRequest = {
         items: build.items,
@@ -1592,6 +1610,7 @@ export class Engine {
           toolSet,
           conversation,
           turnId,
+          requestHead,
           signal,
           runtime,
           "provider request failed",
@@ -1611,6 +1630,7 @@ export class Engine {
             runtime,
             toolSet,
             draft,
+            requestHead,
             capacity.compactionOutputLimit,
           );
           if (folded) {
@@ -1638,6 +1658,7 @@ export class Engine {
           toolSet,
           conversation,
           turnId,
+          requestHead,
           signal,
           runtime,
           "provider stream ended without a 'completed' event",
@@ -1651,6 +1672,7 @@ export class Engine {
           toolSet,
           conversation,
           turnId,
+          requestHead,
           signal,
           runtime,
           completed.error,
@@ -1660,7 +1682,7 @@ export class Engine {
       }
 
       // --- Dispatch phase: one tool_result per recorded call, always. ---
-      await this.#dispatchCalls(calls, toolSet, conversation, turnId, signal, runtime);
+      await this.#dispatchCalls(calls, toolSet, conversation, turnId, requestHead, signal, runtime);
 
       // --- Finalize. ---
       if (signal.aborted) {
@@ -1733,6 +1755,7 @@ export class Engine {
     toolSet: ToolSet,
     conversation: Conversation,
     turnId: TurnId,
+    requestHead: ItemId,
     signal: AbortSignal,
     runtime: Runtime,
     terminalError?: string,
@@ -1744,6 +1767,7 @@ export class Engine {
         toolSet,
         conversation,
         turnId,
+        requestHead,
         signal,
         runtime,
         executedCalls,
@@ -1818,6 +1842,7 @@ export class Engine {
     toolSet: ToolSet,
     conversation: Conversation,
     turnId: TurnId,
+    requestHead: ItemId,
     signal: AbortSignal,
     runtime: Runtime,
     executedCalls: ToolCall[],
@@ -1855,6 +1880,7 @@ export class Engine {
               toolSet,
               conversation,
               turnId,
+              requestHead,
               signal,
               runtime,
               completedCalls,
@@ -1941,6 +1967,7 @@ export class Engine {
     toolSet: ToolSet,
     conversation: Conversation,
     turnId: TurnId,
+    requestHead: ItemId,
     signal: AbortSignal,
     runtime: Runtime,
     invokedCalls: ToolCall[],
@@ -1970,6 +1997,7 @@ export class Engine {
       toolSet,
       conversation,
       turnId,
+      requestHead,
       callSignal,
       runtime,
       annotations,
@@ -2004,6 +2032,7 @@ export class Engine {
     toolSet: ToolSet,
     conversation: Conversation,
     turnId: TurnId,
+    requestHead: ItemId,
     signal: AbortSignal,
     runtime: Runtime,
     resultAnnotations: Record<string, unknown>,
@@ -2018,6 +2047,7 @@ export class Engine {
     const ctx: ToolMiddlewareContext = {
       conversationId: conversation.id,
       callId: call.callId,
+      requestHead,
       signal,
       toolMeta: (name) => toolSet.metaOf(name),
       toolContract: (name) => {
@@ -2043,6 +2073,7 @@ export class Engine {
                   toolSet,
                   conversation,
                   turnId,
+                  requestHead,
                   signal,
                   runtime,
                   invokedCalls,
@@ -2538,10 +2569,13 @@ export class Engine {
     runtime: Runtime,
     toolSet: ToolSet,
     build: NewContextBuild,
+    requestHead: ItemId | undefined,
     outputTokenLimit?: number,
   ): Promise<boolean> {
     if (signal.aborted) throw new TurnAborted();
     if (build.items.length === 0) return false;
+    // Continuation calls belong to the compactor's input window, not its newly written summary.
+    if (!requestHead) throw new Error("compaction request has no durable history");
     let result;
     try {
       result = await this.host.policies.compaction.compact({
@@ -2610,7 +2644,7 @@ export class Engine {
       const call = await this.#appendOutputItem(output, conversation, turnId);
       if (call) calls.push(call);
     }
-    await this.#dispatchCalls(calls, toolSet, conversation, turnId, signal, runtime);
+    await this.#dispatchCalls(calls, toolSet, conversation, turnId, requestHead, signal, runtime);
     if (signal.aborted) throw new TurnAborted();
     if (calls.length > 0) {
       await this.#flushSteers(runtime, conversation, turnId, signal);
@@ -2762,15 +2796,17 @@ export class Engine {
     scopedTools: ToolSet,
     active: Item[],
     opening: boolean,
+    includeTurnContext = true,
   ): Promise<ItemAppend[]> {
     const key = "workspace:" + (conversation.workspaceRoot ?? "");
-    const previous = active.findLast(
+    const previous = scopedWindow(active).findLast(
       (item) => item.type === "context" && item.key.startsWith("workspace:"),
     );
     const needsWorkspace =
       (conversation.workspaceRoot !== null ||
         this.host.plugins.some((plugin) => plugin.windowInstructions)) &&
       (previous?.type !== "context" || previous.key !== key);
+    if (!includeTurnContext && !needsWorkspace && !opening) return [];
     const items: NewItem[] = [];
     if (needsWorkspace) {
       const mode = conversation.config.tools?.mode ?? "hybrid";
@@ -2824,15 +2860,55 @@ export class Engine {
     const type = opening ? "window" : needsWorkspace ? "workspace" : "turn";
     return [...items, ...(await this.#contextItems(runtime, turnId, async () => active, { type }))];
   }
+  /** Materialize the same scoped input window for an agent or a manual compactor. */
+  async #prepareTurnWindow(
+    conversation: Conversation,
+    turnId: TurnId,
+    runtime: Runtime,
+    signal: AbortSignal,
+    purpose: "agent" | "compact",
+  ): Promise<{ toolSet: ToolSet; active: Item[] }> {
+    let active = compactedWindow(await this.store.listActiveItems(conversation.id));
+    const previous = active.findLast((item) => item.type === "message" && item.role === "system");
+    const needsOpening =
+      active.length === 0 ||
+      (conversation.parentId !== undefined && previous?.conversationId !== conversation.id);
+    const opening = needsOpening || active.every((item) => item.turnId === null);
+    if (needsOpening) {
+      active.push(
+        ...(await this.#appendBatch([
+          this.#buildWindowOpening(conversation, turnId, conversation.config.instructions),
+        ])),
+      );
+    }
+    await this.#notifyTurnStart(conversation, turnId);
+    const toolSet = await this.#resolveTools(conversation, runtime);
+    // Ordinary requests reload their chain in #runSteps; manual compaction consumes this one.
+    if (purpose === "compact")
+      active = compactedWindow(await this.store.listActiveItems(conversation.id));
+    const context = await this.#windowContext(
+      conversation,
+      turnId,
+      runtime,
+      toolSet,
+      active,
+      opening,
+      purpose === "agent",
+    );
+    signal.throwIfAborted();
+    active.push(...(await this.#appendBatch(context)));
+    return { toolSet, active };
+  }
+
   async #assembleContext(
     conversation: Conversation,
     tools: ToolSchema[],
-    active?: Item[],
+    active: Item[],
   ): Promise<NewContextBuild> {
     // Use the active chain (not the raw log): after a rewind, abandoned-branch items
     // must stay out of context. Read `head` from the store, never off the cached
     // `Runtime.conversation` snapshot.
-    const items = (active ?? compactedWindow(await this.store.listActiveItems(conversation.id)))
+    const items = scopedWindow(active)
       .map(modelHistoryItem)
       .filter((item) => item !== undefined);
     const payloadList = await this.store.getProviderPayloads(items.map((i) => i.id));

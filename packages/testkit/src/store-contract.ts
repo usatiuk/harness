@@ -32,12 +32,15 @@ export function storeContract(name: string, makeStore: () => Store): void {
         parentIndexKey: "name:one",
         value: { name: "one" },
       };
-      const input = { ...sampleRecord(), parentId: root.id, childState };
+      const turn = await store.createTurn(root.id);
+      const inherited = await store.appendItem(message(root.id, turn.id, "shared"));
+      const input = { ...sampleRecord(), parentId: root.id, childState, initialHead: inherited.id };
+      const before = await store.listConversations();
       // The last metadata write would collide. No conversation or scoped mark may escape.
       await store.putPluginState("family", root.id, "name:one", "previous");
       await expect(store.createConversation(input)).rejects.toThrow();
       expect(await store.getPluginState("family", root.id, "name:one")).toBe("previous");
-      expect(await store.listConversations()).toEqual([root]);
+      expect(await store.listConversations()).toEqual(before);
       const good = { ...childState, parentIndexKey: "name:two" };
       const broken = {
         toJSON() {
@@ -48,7 +51,11 @@ export function storeContract(name: string, makeStore: () => Store): void {
         store.createConversation({ ...input, childState: { ...good, value: broken } }),
       ).rejects.toThrow("Cannot serialize mark");
       expect(await store.getPluginState("family", root.id, "name:two")).toBeUndefined();
-      expect(await store.listConversations()).toEqual([root]);
+      expect(await store.listConversations()).toEqual(before);
+      await expect(
+        store.createConversation({ ...input, childState: good, initialHead: "missing" as ItemId }),
+      ).rejects.toThrow();
+      expect(await store.listConversations()).toEqual(before);
       const child = await store.createConversation({ ...input, childState: good });
       expect(await store.getPluginState("family", child.id, "member")).toEqual(good.value);
       expect(await store.getPluginState("family", root.id, "name:two")).toBe(child.id);
@@ -59,7 +66,7 @@ export function storeContract(name: string, makeStore: () => Store): void {
       ).toEqual([child]);
 
       await store.deleteConversationIfEmpty(child.id);
-      const owner = { parentId: root.id, childState: good };
+      const owner = { parentId: root.id, childState: good, initialHead: inherited.id };
       await store.deleteConversationIfEmpty(child.id, { ...owner, parentId: child.id });
       expect(await store.getConversation(child.id)).toEqual(child);
       expect(await store.getPluginState("family", root.id, "name:two")).toBe(child.id);
@@ -76,6 +83,35 @@ export function storeContract(name: string, makeStore: () => Store): void {
       const plain = await store.createConversation({ ...sampleRecord(), parentId: root.id });
       await store.deleteConversationIfEmpty(plain.id, { parentId: root.id });
       expect(await store.getConversation(plain.id)).toBeUndefined();
+    });
+    it("branches from a captured child head without copying or following newer parent items", async () => {
+      const store = makeStore();
+      const root = await store.createConversation(sampleRecord());
+      const turn = await store.createTurn(root.id);
+      const prefix = await store.appendItem(message(root.id, turn.id, "shared"));
+      const suffix = await store.appendItem(message(root.id, turn.id, "parent only"));
+      const owner = { parentId: root.id, initialHead: prefix.id };
+      const child = await store.createConversation({ ...sampleRecord(), ...owner });
+      expect(await store.listActiveItems(child.id)).toEqual([prefix]);
+      expect(await store.listOwnedItems(child.id)).toEqual([]);
+      const local = await store.appendItem({
+        type: "message",
+        role: "user",
+        content: [{ type: "text", text: "child only" }],
+        turnId: null,
+        conversationId: child.id,
+      });
+      expect(local.parent).toBe(prefix.id);
+      expect(local.seq).toBeGreaterThan(prefix.seq);
+      expect(await store.listActiveItems(child.id)).toEqual([prefix, local]);
+      expect(await store.listOwnedItems(child.id)).toEqual([local]);
+      expect(await store.listActiveItems(root.id)).toEqual([prefix, suffix]);
+
+      // Even a turnless local append survives rollback after a rewind to the initial head.
+      await store.setHead(child.id, prefix.id);
+      await store.deleteConversationIfEmpty(child.id, owner);
+      expect(await store.getConversation(child.id)).toEqual(child);
+      expect(await store.listOwnedItems(child.id)).toEqual([local]);
     });
     it("closes a branch durably without orphaning its history or admitting new descendants", async () => {
       const store = makeStore();

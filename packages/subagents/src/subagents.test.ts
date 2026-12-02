@@ -94,6 +94,7 @@ function ctx(conversationId: ConversationId, callId = "call_1"): ToolMiddlewareC
   return {
     conversationId,
     callId,
+    requestHead: "request-head" as ItemId,
     signal: new AbortController().signal,
     service: () => undefined,
     emit: () => {},
@@ -146,7 +147,7 @@ describe("SubagentTool — spawn", () => {
     };
     const results = await Promise.allSettled(
       ["first", "second"].map((callId) =>
-        definition.spawn({ ...args, parent: id("parent"), callId }),
+        definition.spawn({ ...args, parent: id("parent"), callId, initialHead: null }),
       ),
     );
     expect(runner.created).toHaveLength(1);
@@ -170,6 +171,7 @@ describe("SubagentTool — spawn", () => {
     const request = {
       parent: id("parent"),
       callId: "first",
+      initialHead: null,
       name: "Review",
       slug: "review",
       task: "inspect",
@@ -193,7 +195,14 @@ describe("SubagentTool — spawn", () => {
     const runner = fakeRunner();
     const definition = spawnDefinition(runner, { agents: [AGENT] });
     const parent = id("parent");
-    const request = { parent, agent: AGENT.name, slug: "review", name: "Review", task: "inspect" };
+    const request = {
+      parent,
+      agent: AGENT.name,
+      slug: "review",
+      name: "Review",
+      task: "inspect",
+      initialHead: null,
+    };
     const checking = gate(),
       publish = gate(),
       delivery = gate();

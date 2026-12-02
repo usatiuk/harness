@@ -37,6 +37,11 @@ whose base prompt and queued input were saved before its first turn.
 2. Project model-visible items, attaching their provider-owned replay payloads. Display hints, plugin data, and nested execution details stay in the log.
 3. Attach the scoped tool schemas and record the ordered selection before invoking the adapter.
 
+A forked subagent shares the preceding dialogue, not the parent's role. Its
+request uses its own system opening, workspace/tool guidance, and model, clock
+and capacity notices. Superseded parent notices stay in the shared history but
+not in the child's request.
+
 Titles, approval reviews, and compaction use the same model interface. Their inline messages belong to the recorded invocation. SQLite stores canonical agent items by reference and auxiliary input by value.
 
 Safe provider-owned request options are copied onto the request and recorded

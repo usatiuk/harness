@@ -35,6 +35,7 @@ function context(execution: ExecutionContext): ToolContext {
   return {
     conversationId: "c" as ConversationId,
     callId: "call",
+    requestHead: "head" as ToolContext["requestHead"],
     signal: new AbortController().signal,
     service: (key) => (key === "execution" ? execution : undefined),
     emit: vi.fn(),
