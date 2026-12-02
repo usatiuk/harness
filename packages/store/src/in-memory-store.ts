@@ -151,7 +151,7 @@ export class InMemoryStore implements Store {
         ? { originalWorkspaceRoot: input.originalWorkspaceRoot }
         : {}),
       overrides: input.overrides,
-      head: null,
+      head: input.initialHead ?? null,
       title: null,
       createdAt,
       lastUsedAt: createdAt,
@@ -160,6 +160,8 @@ export class InMemoryStore implements Store {
       const parent = this.#conversations.get(input.parentId);
       if (!parent || parent.closed)
         throw new Error("Cannot create a child of an absent or closed thread");
+      if (record.head !== null && !this.#byId.has(record.head))
+        throw new Error(`unknown initial head: ${record.head}`);
       if (input.childState) {
         const { plugin, key, value, parentIndexKey } = input.childState;
         const index = pluginStateKey(plugin, parent.id, parentIndexKey);
@@ -247,7 +249,8 @@ export class InMemoryStore implements Store {
       conversation.parentId !== owner?.parentId ||
       conversation.closed ||
       this.#children.get(id)?.size ||
-      conversation.head !== null
+      conversation.head !== (owner?.initialHead ?? null) ||
+      this.#items.get(id)?.length
     )
       return;
     for (const turn of this.#turns.values()) {

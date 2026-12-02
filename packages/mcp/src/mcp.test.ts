@@ -79,7 +79,9 @@ async function execute(
             capabilities: () => provider.capabilities(),
             validateConfig: () => {},
             listModels: () => provider.listModels(),
-            stream: (request) => {
+            stream: (request, _signal, ctx) => {
+              if (ctx.conversationId === parent?.id)
+                return new FakeProvider([textStep("Ready to delegate")]).stream();
               options.requests?.push(request);
               return provider.stream();
             },
@@ -92,11 +94,15 @@ async function execute(
     ],
   });
   const parent = options.scoped ? await service.createConversation() : undefined;
-  if (parent) await service.prepare(parent.id);
+  if (parent) {
+    await service.send(parent.id, "Prepare delegation");
+    await service.whenIdle(parent.id);
+  }
   const conversation = await service.createConversation(
     parent
       ? {
           parentId: parent.id,
+          initialHead: (await service.getConversation(parent.id))!.head,
           overrides: {
             tools: {
               allow: options.allow ?? [
@@ -436,6 +442,9 @@ it("resolves global/server/exact-tool policies in both modes, including scoped c
           ),
         ).toMatchObject({ status: "error" });
         expect(textOf(requestGuidance(scopedRequests[0]))).toContain("Available MCP servers: s");
+        const mcpNotices = (request: ModelRequest) =>
+          request.items.filter(({ item }) => item.type === "context" && item.key === "mcp");
+        expect(mcpNotices(scopedRequests[0]!)).toHaveLength(1);
         expect(
           scopedRequests[0]!.tools!.find((tool) => tool.name === "eval")!.description,
         ).not.toContain(runtime.tools().find((tool) => tool.rawName === "mutate")!.name);
@@ -453,6 +462,7 @@ it("resolves global/server/exact-tool policies in both modes, including scoped c
           )?.status,
         ).toBe("error");
         expect(textOf(requestGuidance(emptyScope[0]))).toContain("No MCP servers");
+        expect(mcpNotices(emptyScope[0]!)).toHaveLength(1);
         expect(fixture.calls.length - before).toBe(test.expected === "ok" ? 2 : 0);
       } finally {
         await runtime.close();

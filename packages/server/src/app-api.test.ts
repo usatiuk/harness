@@ -249,7 +249,8 @@ it("runs subagent controls and worktree listing without approval requests", asyn
     if (!request.tools?.some((tool) => tool.name === "eval"))
       yield* textStep("Control approval regression");
     else if (
-      request.items.some(({ item }) => "conversationId" in item && item.conversationId === parentId)
+      request.items.map(({ item }) => item).findLast((item) => "conversationId" in item)
+        ?.conversationId === parentId
     ) {
       if (request.items.some(({ item }) => item.type === "tool_result" && item.callId === "spawn"))
         yield* textStep("Done");

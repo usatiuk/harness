@@ -27,6 +27,7 @@ function contextFor(decision: "allow" | "deny" = "allow"): {
   const ctx: ToolMiddlewareContext = {
     conversationId: "c" as ConversationId,
     callId: "call_0",
+    requestHead: "head" as ToolMiddlewareContext["requestHead"],
     signal: new AbortController().signal,
     service: (key) => (key === "execution" ? execution : undefined),
     toolMeta: () => undefined,

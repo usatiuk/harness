@@ -5,6 +5,9 @@ import { outputRefSchema, type ToolStatus, type OutputRef } from "./tools.ts";
 import { jsonValueSchema, type JsonValue } from "./rpc.ts";
 import { deliverySourceSchema, type DeliverySource } from "./delivery.ts";
 
+/** Durable context key for model, clock and capacity updates superseded by a new system opening. */
+export const WINDOW_STATUS_KEY = "context-notices";
+
 interface ItemBase<Turn extends TurnId | null = TurnId> {
   id: ItemId;
   /** Store-owned inclusive endpoints of an indivisible history group. */

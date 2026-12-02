@@ -79,8 +79,7 @@ function gate() {
   });
   return { promise, resolve };
 }
-const requestsFrom = (request: ModelRequest, id: ConversationId) =>
-  request.items.some(({ item }) => "conversationId" in item && item.conversationId === id);
+type RecordedRequest = ModelRequest & { conversationId: ConversationId };
 
 function scripted(steps: FakeStep[]) {
   return new FakeProvider(
@@ -95,7 +94,7 @@ function scripted(steps: FakeStep[]) {
 }
 
 async function setup(
-  steps: FakeStep[] | ((request: ModelRequest, parent: ConversationId) => FakeStep),
+  steps: FakeStep[] | ((request: RecordedRequest, parent: ConversationId) => FakeStep),
   tools: Tool[] = [],
   mode: ToolMode = "code-only",
   pluginConfig: Record<string, unknown> = {},
@@ -116,7 +115,7 @@ async function setup(
   const root = await mkdtemp(join(tmpdir(), "harness-code-"));
   roots.push(root);
   const provider = scripted(Array.isArray(steps) ? steps : []);
-  const requests: ModelRequest[] = [];
+  const requests: RecordedRequest[] = [];
   const recorded: ModelProvider = {
     provider: provider.provider,
     capabilities: (model) => ({
@@ -127,10 +126,11 @@ async function setup(
     }),
     validateConfig: () => {},
     listModels: () => [],
-    stream: (request) => {
-      requests.push(request);
+    stream: (request, _signal, ctx) => {
+      const recorded = { ...request, conversationId: ctx.conversationId };
+      requests.push(recorded);
       return typeof steps === "function"
-        ? scripted([steps(request, conversation.id)]).stream()
+        ? scripted([steps(recorded, conversation.id)]).stream()
         : provider.stream();
     },
   };
@@ -1083,7 +1083,7 @@ describe("recorded code-mode execution", () => {
     );
     const fixture = await setup(
       (request, parent) => {
-        if (!requestsFrom(request, parent)) return childSteps.shift()!;
+        if (request.conversationId !== parent) return childSteps.shift()!;
         return request.items.some(({ item }) => item.type === "tool_call")
           ? textStep("parent done")
           : launch;
@@ -1123,14 +1123,14 @@ describe("recorded code-mode execution", () => {
     expect(childOutput).toContain("unknown tool: write_file");
     await expect(readFile(join(fixture.root, "forbidden.txt"), "utf8")).rejects.toThrow();
     expect(results(items).at(-1)?.status).toBe("ok");
-    const childRequest = fixture.requests.find((request) => requestsFrom(request, child.id));
+    const childRequest = fixture.requests.find((request) => request.conversationId === child.id);
     expect(childRequest?.tools?.map((tool) => tool.name)).toEqual([
       "eval",
       "tool_describe",
       "tool_search",
     ]);
     for (const id of [child.id, fixture.conversation.id]) {
-      const steps = fixture.requests.filter((request) => requestsFrom(request, id)).length;
+      const steps = fixture.requests.filter((request) => request.conversationId === id).length;
       expect(await fixture.store.listModelUsage(id)).toHaveLength(steps);
       expect(await fixture.store.summarizeModelUsage(id)).toMatchObject({
         incomplete: false,
@@ -2103,7 +2103,7 @@ describe("readable orchestration references through public dispatch", () => {
       inspectSteps.push(textStep("Parent finished"));
       const fixture = await setup(
         (request, parent) => {
-          if (!requestsFrom(request, parent)) return childSteps.shift()!;
+          if (request.conversationId !== parent) return childSteps.shift()!;
           if (
             request.items.some(
               ({ item }) =>

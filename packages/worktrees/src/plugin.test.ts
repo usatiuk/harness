@@ -31,6 +31,7 @@ it.each([
   const ctx: ToolContext = {
     conversationId: "conversation" as ConversationId,
     callId: "switch",
+    requestHead: "head" as ToolContext["requestHead"],
     signal: new AbortController().signal,
     service: () => undefined,
     emit: () => {},

@@ -21,6 +21,7 @@ afterEach(async () => {
 const setup = (
   workspaceRoot: string | null,
   home = join(workspaceRoot ?? tmpdir(), ".harness-test-home"),
+  initial: Item[] = [],
 ) => {
   const agentsPlugin = createAgentsPlugin(home);
   const provider = agentsPlugin.services!()[0]!;
@@ -28,7 +29,7 @@ const setup = (
   const execution = new LocalExecutionContext(workspaceRoot);
   const serviceOf = (key: string): unknown =>
     key === provider.key ? service : key === "execution" ? execution : undefined;
-  const active: Item[] = [];
+  const active = [...initial];
   const observe = async (boundary: ContextBoundary = { type: "turn" }) => {
     const output = await agentsPlugin.contextItems!(
       { service: serviceOf, active: async () => active },
@@ -41,7 +42,7 @@ const setup = (
   };
   const read = (path: string) =>
     observe({ type: "tools", calls: [{ callId: "read", name: "read_file", args: { path } }] });
-  return { observe, read };
+  return { observe, read, active };
 };
 
 describe("agentsPlugin", () => {
@@ -195,6 +196,31 @@ describe("agentsPlugin", () => {
     expect(await read("src/a")).toEqual([]);
     await rm(join(nested, "AGENTS.md"));
     expect(textOf(await read("src/b"))).toContain("removed");
+  });
+
+  it("retires out-of-scope inherited guidance on a fork window without removing applicable rules", async () => {
+    const root = await tempRoot();
+    const previous = join(root, "previous"),
+      current = join(root, "current"),
+      nested = join(current, "src");
+    await mkdir(previous);
+    await mkdir(nested, { recursive: true });
+    await writeFile(join(root, "AGENTS.md"), "shared ancestor");
+    const oldFile = join(previous, "AGENTS.md");
+    await writeFile(oldFile, "old checkout");
+    await writeFile(join(nested, "AGENTS.md"), "nested current guidance");
+    const parent = setup(previous, root);
+    await parent.observe();
+    await parent.read(join(nested, "file.ts"));
+
+    await writeFile(join(current, "AGENTS.md"), "current checkout");
+    const child = setup(current, root, parent.active);
+    const changes = await child.observe({ type: "window" });
+    expect(changes).toHaveLength(2);
+    expect(textOf(changes)).toContain("current checkout");
+    expect(textOf(changes)).toContain(`left workspace scope: ${await realpath(oldFile)}`);
+    expect(await child.read("src/file.ts")).toEqual([]);
+    expect(await child.observe({ type: "window" })).toEqual([]);
   });
 
   it("discovers permitted external targets and ignores opaque calls", async () => {

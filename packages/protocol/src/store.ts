@@ -94,6 +94,7 @@ export interface Store {
   /**
    * Drops an empty root draft. Rolling back a newly created child instead requires
    * its original ownership; its scoped mark and matching parent index go with it.
+   * A child still at its inherited initial head with no local history is empty.
    * A nonempty conversation or a different owner is a no-op.
    */
   deleteConversationIfEmpty(id: ConversationId, owner?: ChildOwnership): Promise<void>;

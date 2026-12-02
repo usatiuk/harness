@@ -43,7 +43,7 @@ show the notice.
 
 The plugin reads its hidden record from the active window. A notice and its
 record are distinct history items in an explicit [history group](../persistence/README.md#durable-model).
-Forks and rewinds
+Ordinary conversation forks and rewinds
 therefore inherit what the model was actually told on that branch, compaction
 starts a fresh snapshot, and transport retries replay the built request.
 Any window without a record receives a snapshot on its next agent request rather
@@ -55,6 +55,13 @@ whose base prompt and queued input were saved before its first turn.
 1. Select the active lineage from the latest compaction's `windowStart`, or from the root.
 2. Project model-visible items, attaching their provider-owned replay payloads. Display hints, plugin data, and nested execution details stay in the log.
 3. Attach the scoped tool schemas and record the ordered selection before invoking the adapter.
+
+A forked subagent shares the preceding dialogue, not the parent's role. Its
+request uses its own system opening and workspace. MCP availability, sandbox
+facts, and model, clock and capacity notices are sampled for the child's agent
+request, not embedded in its system message. Superseded parent notices stay in
+the shared history but do not reach the child or suppress its first runtime
+notices. Applicable `AGENTS.md` guidance still follows the inherited dialogue.
 
 Titles, approval reviews, and compaction use the same model interface. Their inline messages belong to the recorded invocation. SQLite stores canonical agent items by reference and auxiliary input by value.
 

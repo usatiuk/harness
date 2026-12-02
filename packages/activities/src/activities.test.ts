@@ -38,6 +38,7 @@ function fakeCtx(over: Partial<ToolContext> = {}): ToolContext {
   return {
     conversationId: "c" as ConversationId,
     callId: "call_0",
+    requestHead: "head" as ToolContext["requestHead"],
     signal: new AbortController().signal,
     service: () => undefined,
     emit: () => {},

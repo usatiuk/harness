@@ -81,7 +81,7 @@ async function setup(
   const spawn = new SubagentTool(subagents);
   const create = async (parent: ConversationId, slug: string, name = slug) => {
     const result = await spawn.execute(
-      { agent: "general", name, slug, task: slug },
+      { agent: "general", name, slug, task: slug, context: "fresh" },
       context(parent),
     );
     expect(result.status).toBe("ok");
@@ -123,6 +123,7 @@ it("rolls back child publication if its parent deactivates before runtime regist
   });
   const request = {
     parent: f.root.id,
+    initialHead: null,
     name: "Review",
     slug: "review",
     agent: "general",
@@ -147,8 +148,9 @@ it("bounds each parent's roster and depth, serializes parallel admission, and fr
     ["three", "four", "five"].map(async (slug, index) => {
       const args = { agent: "general", name: slug, slug, task: slug };
 
-      if (index % 2 === 0) return (await f.subagents.spawn({ ...args, parent })).childId;
-      const result = await f.spawn.execute(args, f.context(parent));
+      if (index % 2 === 0)
+        return (await f.subagents.spawn({ ...args, parent, initialHead: null })).childId;
+      const result = await f.spawn.execute({ ...args, context: "fresh" }, f.context(parent));
       if (result.status === "error") throw new Error(textOf(result.forModel));
       return (await f.service.getPluginState(
         "subagents",

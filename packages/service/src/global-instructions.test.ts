@@ -99,6 +99,7 @@ it.each([true, false])(
     for (const role of roles) {
       const activity = await subagents.spawn({
         parent: root.id,
+        initialHead: (await service.getConversation(root.id))!.head,
         agent: role.name,
         name: `Inspect ${role.name}`,
         slug: `inspect-${role.name}`,

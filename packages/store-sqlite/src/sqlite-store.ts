@@ -243,7 +243,7 @@ export class SqliteStore implements Store {
         ? { originalWorkspaceRoot: input.originalWorkspaceRoot }
         : {}),
       overrides: input.overrides,
-      head: null,
+      head: input.initialHead ?? null,
       title: null,
       createdAt,
       lastUsedAt: createdAt,
@@ -253,7 +253,7 @@ export class SqliteStore implements Store {
         .prepare(
           `INSERT INTO conversations
       (id, thread_parent, closed, workspace_root, original_workspace_root, overrides, head, title, created_at, last_used_at, fork_origin)
-      VALUES (?, ?, 0, ?, ?, ?, NULL, NULL, ?, ?, NULL)`,
+      VALUES (?, ?, 0, ?, ?, ?, ?, NULL, ?, ?, NULL)`,
         )
         .run(
           record.id,
@@ -261,6 +261,7 @@ export class SqliteStore implements Store {
           record.workspaceRoot,
           record.originalWorkspaceRoot ?? null,
           JSON.stringify(record.overrides),
+          record.head,
           record.createdAt,
           record.lastUsedAt,
         );
@@ -383,11 +384,12 @@ export class SqliteStore implements Store {
         const row = this.#db
           .prepare(
             `SELECT 1 FROM conversations c
-        WHERE id = ? AND thread_parent IS ? AND closed = 0 AND head IS NULL
+        WHERE id = ? AND thread_parent IS ? AND closed = 0 AND head IS ?
+        AND NOT EXISTS (SELECT 1 FROM items WHERE conversation_id = c.id)
         AND NOT EXISTS (SELECT 1 FROM conversations WHERE thread_parent = c.id)
         AND NOT EXISTS (SELECT 1 FROM turns WHERE conversation_id = c.id)`,
           )
-          .get(id, owner?.parentId ?? null);
+          .get(id, owner?.parentId ?? null, owner?.initialHead ?? null);
         if (!row) return;
         if (owner?.childState) {
           const { plugin, key, parentIndexKey } = owner.childState;

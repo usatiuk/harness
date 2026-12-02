@@ -43,6 +43,7 @@ async function workspace(): Promise<ToolContext> {
   return {
     conversationId: "conv" as ConversationId,
     callId: "call_0",
+    requestHead: "head" as ToolContext["requestHead"],
     signal: new AbortController().signal,
     service: (key) =>
       key === "activities" ? manager : key === "execution" ? execution : undefined,
@@ -222,6 +223,7 @@ describe("workspace tools", () => {
     const ctx: ToolContext = {
       conversationId: "conv" as ConversationId,
       callId: "call",
+      requestHead: "head" as ToolContext["requestHead"],
       signal: new AbortController().signal,
       service: (key) => (key === "execution" ? sandbox : undefined),
       emit: () => {},

@@ -328,6 +328,7 @@ model-dependent; evidence and limitations are tracked in the delivery plan.
   features should not fork the turn loop.
 - **Cancellable, observable work.** User input, model calls, tools, approvals,
   background work, and subagents expose bounded lifetimes and typed events.
+  Subagents fork the parent's history by default; callers can request fresh context.
 - **Simple product surface.** Keep the TUI and desktop focused on conversations,
   controls, and inspection rather than an IDE or generalized UI framework.
 

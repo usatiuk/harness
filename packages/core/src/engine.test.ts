@@ -3364,12 +3364,30 @@ describe("Engine — compaction", () => {
               };
             throw new ContextWindowExceededError();
           }
-          const step = cursor === 2 ? textStep("overflow summary") : textStep("recovered");
+          const step =
+            cursor === 2
+              ? [
+                  ...textStep("overflow summary").slice(0, -1),
+                  ...toolStep("after-overflow", "echo", {}),
+                ]
+              : textStep("recovered");
           for (const event of step) yield event;
         },
       };
+      let compactorHead: Item["id"] | undefined;
       const { store, engine, events } = setup([], {
         providers: () => [provider],
+        contextItems: async (_ctx, boundary) =>
+          boundary.type === "agentRequest" ? [{ type: "plugin_data", data: "selected" }] : [],
+        toolMiddleware: () => [
+          {
+            id: "capture-compactor-head",
+            wrap: (call, ctx, next) => {
+              compactorHead = ctx.requestHead;
+              return next(call);
+            },
+          },
+        ],
         policies: () => ({ compaction: modelCompaction }),
       });
       const conv = await store.createConversation(newConversationInput(CONFIG));
@@ -3385,8 +3403,19 @@ describe("Engine — compaction", () => {
         ),
       ).toBe(true);
       expect(requests[1]!.maxOutputTokens).toBeUndefined();
-      expect(shapeOf(compactedWindow(await store.listActiveItems(conv.id)))).toEqual([
+      const history = await store.listActiveItems(conv.id);
+      // The overflow compactor consumes the already-selected request (including its invisible
+      // companion), not the post-overflow diagnostic, its own summary, or its continuation call.
+      expect(history.find((item) => item.id === compactorHead)).toMatchObject({
+        type: "plugin_data",
+        data: "selected",
+        parent: requests[0]!.items.at(-1)!.item.id,
+      });
+      expect(shapeOf(compactedWindow(history))).toEqual([
         "compaction:overflow summary",
+        "call:after-overflow",
+        "result:after-overflow",
+        "plugin_data",
         "assistant:recovered",
       ]);
       expect(turnStatuses(events)).toEqual(["running", "completed"]);
@@ -3618,6 +3647,136 @@ const injector =
       : [];
 
 describe("Engine — context injection", () => {
+  it.each(["fake-1", "fake-2"])(
+    "samples the child's model %s without replaying superseded parent notices",
+    async (model) => {
+      const provider = new RecordingProvider(Array.from({ length: 3 }, () => textStep("done")));
+      const { store, engine } = setup([], {
+        ...contextNoticesPlugin,
+        providers: () => [provider],
+      });
+      const parent = await store.createConversation(newConversationInput(CONFIG));
+      const send = async (id: typeof parent.id, text: string) => {
+        await engine.deliver(id, userInput(text));
+        await engine.whenIdle(id);
+        expect((await store.getLatestTurn(id))?.status).toBe("completed");
+      };
+      await send(parent.id, "first");
+      await engine.setModel(parent.id, { provider: "fake", model: "fake-2" });
+      await send(parent.id, "second");
+      const inherited = await store.listActiveItems(parent.id);
+      const notice = inherited.find(
+        (item) => item.type === "context" && textOf(item.content).includes("fake/fake-2"),
+      );
+      expect(notice).toBeDefined();
+      const child = await store.createConversation({
+        ...newConversationInput({ ...CONFIG, model: { ...CONFIG.model, model } }),
+        parentId: parent.id,
+        initialHead: inherited.at(-1)!.id,
+      });
+      await send(child.id, "continue");
+      expect(await store.listActiveItems(child.id)).toContainEqual(notice);
+      const items = provider.requests.at(-1)!.items.map(({ item }) => item);
+      expect(items.some((item) => item.id === notice!.id)).toBe(false);
+      const base = provider.requests[0]!.items[0]!.item;
+      if (base.type !== "message") throw new Error("missing parent opening");
+      expect(items[0]).toMatchObject({ type: "message", role: "system", content: base.content });
+      const status = items.filter(
+        (item) => item.type === "context" && item.key === contextNoticesPlugin.id,
+      );
+      expect(status).toMatchObject([{ conversationId: child.id }]);
+      expect(status[0]?.type === "context" && textOf(status[0].content)).toContain(`fake/${model}`);
+    },
+  );
+
+  it("keeps inherited dialogue and project notices but reopens owned children with their scoped guidance", async () => {
+    const provider = new RecordingProvider(Array.from({ length: 5 }, () => textStep("done")));
+    const { store, engine } = setup([], {
+      providers: () => [provider],
+      policies: () => ({ compaction: modelCompaction }),
+      contextItems: async (ctx, boundary) => {
+        const active = await ctx.active();
+        if (boundary.type === "agentRequest") {
+          const text = boundary.toolNames.includes("echo") ? "Echo is available." : "No echo tool.";
+          const previous = active.findLast((item) => item.type === "context" && item.key === "mcp");
+          return previous?.type === "context" && textOf(previous.content) === text
+            ? []
+            : [{ type: "context", key: "mcp", content: [{ type: "text", text }] }];
+        }
+        return boundary.type === "window" &&
+          !active.some((item) => item.type === "plugin_data" && item.data === "digest")
+          ? [
+              {
+                type: "context",
+                key: "/AGENTS.md",
+                content: [{ type: "text", text: "rules" }],
+                data: "digest",
+              },
+            ]
+          : [];
+      },
+    });
+    const root = await store.createConversation(newConversationInput(CONFIG));
+    expect(await engine.compact(root.id)).toBe("noop");
+    const turn = async (id: typeof root.id, text: string) => {
+      await engine.deliver(id, userInput(text));
+      await engine.whenIdle(id);
+      expect((await store.getLatestTurn(id))?.status).toBe("completed");
+    };
+    await turn(root.id, "parent task");
+    const parent = await store.listActiveItems(root.id);
+    const user = parent.find((item) => item.type === "message" && item.role === "user")!;
+    const rules = parent.find((item) => item.type === "context" && item.key === "/AGENTS.md")!;
+    const head = parent.at(-1)!.id;
+    const child = await store.createConversation({
+      ...newConversationInput({ ...CONFIG, instructions: "Child role", tools: { allow: [] } }),
+      parentId: root.id,
+      initialHead: head,
+    });
+    await turn(child.id, "child task");
+    await engine.rewind(child.id, head);
+    expect(await engine.compact(child.id)).toBe("compacted");
+
+    for (const request of provider.requests.slice(1)) {
+      const items = request.items.map(({ item }) => item);
+      const system = items[0];
+      expect(system).toMatchObject({ type: "message", role: "system" });
+      expect(system?.type === "message" && system.content).toContainEqual({
+        type: "text",
+        text: "Child role",
+      });
+      expect(
+        items.filter((item) => item.type === "message" && item.role === "system"),
+      ).toHaveLength(1);
+      const workspace = items.filter(
+        (item) => item.type === "context" && item.key.startsWith("workspace:"),
+      );
+      expect(workspace).toMatchObject([{ conversationId: child.id }]);
+      const tools = items.filter((item) => item.type === "context" && item.key === "mcp");
+      if (auxiliaryPrompt(request)) expect(tools).toHaveLength(0);
+      else {
+        expect(tools).toMatchObject([{ conversationId: child.id }]);
+        expect(tools[0]?.type === "context" && textOf(tools[0].content)).toBe("No echo tool.");
+      }
+      expect(
+        items.filter((item) => item.type === "context" && item.key === "/AGENTS.md"),
+      ).toMatchObject([{ id: rules.id }]);
+      expect(items).toContainEqual(user);
+    }
+    await turn(root.id, "parent follow-up");
+    const followup = (await store.listActiveItems(root.id)).findLast(
+      (item) => item.type === "message" && item.role === "user",
+    )!;
+    const fork = await store.forkConversation(root.id, followup.id, CONFIG);
+    await turn(fork.id, "ordinary fork");
+    const forkItems = provider.requests.at(-1)!.items.map(({ item }) => item);
+    expect(forkItems[0]).toEqual(parent[0]);
+    const rootItems = provider.requests[0]!.items.map(({ item }) => item);
+    expect(forkItems.filter((item) => item.type === "context")).toEqual(
+      rootItems.filter((item) => item.type === "context"),
+    );
+  });
+
   it("preserves the opening prompt and previous output location when the workspace changes", async () => {
     const provider = new RecordingProvider([textStep("one"), textStep("two"), textStep("three")]);
     const { engine, store } = setup([], { providers: () => [provider] });
@@ -3683,6 +3842,7 @@ describe("Engine — context injection", () => {
   );
 
   it("contributes request context without changing system instructions, splitting tools or instrumenting the compactor", async () => {
+    let toolRequestHead: Item["id"] | undefined;
     const provider = new RecordingProvider(
       [
         toolStep(
@@ -3698,6 +3858,15 @@ describe("Engine — context injection", () => {
     );
     const { engine, store } = setup([], {
       providers: () => [provider],
+      toolMiddleware: () => [
+        {
+          id: "capture-request-head",
+          wrap: (call, ctx, next) => {
+            toolRequestHead = ctx.requestHead;
+            return next(call);
+          },
+        },
+      ],
       policies: () => ({ compaction: modelCompaction }),
       contextItems: async (ctx, boundary) => {
         if (boundary.type !== "agentRequest") return [];
@@ -3730,7 +3899,12 @@ describe("Engine — context injection", () => {
       "context",
     ]);
     expect(tail(second!)).toMatchObject({ content: [{ text: "tool_result" }] });
-    const data = (await store.listActiveItems(id)).filter((item) => item.type === "plugin_data");
+    const history = await store.listActiveItems(id);
+    const data = history.filter((item) => item.type === "plugin_data");
+    // The durable request boundary includes the non-model-visible plugin state contributed last.
+    const firstCall = history.find((item) => item.type === "tool_call");
+    expect(firstCall!.parent).toBe(toolRequestHead);
+    expect(data.some((item) => item.id === toolRequestHead)).toBe(true);
     // The existing policy reserves one output and 2% input headroom; a matching provider
     // checkpoint contributes its reported input, not an independent local-only estimate.
     expect(data.at(-1)).toMatchObject({ data: { thresholdTokens: 8_800 } });

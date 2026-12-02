@@ -86,9 +86,12 @@ export interface IndexedChildState {
 export interface ChildOwnership {
   parentId: ConversationId;
   childState?: IndexedChildState;
+  /** Captured immutable history prefix; absence or null starts an empty child. */
+  initialHead?: ItemId | null;
 }
 
-export type ConversationParent = { parentId?: never; childState?: never } | ChildOwnership;
+export type ConversationParent =
+  { parentId?: never; childState?: never; initialHead?: never } | ChildOwnership;
 
 /** The durable fields a caller supplies to create a conversation; the store assigns the rest. */
 export type NewConversationRecord = ConversationParent & {

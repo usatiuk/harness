@@ -188,7 +188,8 @@ export function createAgentsPlugin(home: string): Plugin {
             : `AGENTS.md removed: ${path}. Its earlier instructions no longer apply.`,
         );
       }
-      if (boundary.type === "workspace") {
+      // A fork can open a window on inherited history from a different workspace.
+      if (boundary.type === "workspace" || boundary.type === "window") {
         for (const [key, { path }] of known)
           if (!checked.has(key) && !(workspace && isWithin(workspace, path)))
             notice(

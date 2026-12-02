@@ -1891,7 +1891,9 @@ engine tests distinguish a fresh conversation scope from one retained across
 reopen, including event routing and attribution of delivered input.
 
 `subagent-messaging.test.ts` races tool and programmatic spawns for the final
-slot. The shared store contract exercises failed publication and rollback of
+slot. `shared-server.test.ts` exercises default fork, explicit fork, and fresh
+delegation against the child model request and both branches' RPC histories.
+The shared store contract exercises failed publication and rollback of
 indexed children. `shared-server.test.ts` reopens a grandchild, interrupts its
 newly acquired turn, and checks the direct parent's saved completion.
 

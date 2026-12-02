@@ -95,7 +95,7 @@ Foreground cancellation still kills the activity. The foreground consumer retain
 
 ## Subagents
 
-The subagents plugin contributes `subagent({agent, name, slug, task})`,
+The subagents plugin contributes `subagent({agent, name, slug, task, context?})`,
 `subagent_list`, `subagent_send` and `subagent_dismiss`, plus a shared
 contract resolver that enriches its schema from the per-conversation catalog.
 When no agents are configured, the tool is withheld. Otherwise the `agent`
@@ -133,11 +133,13 @@ serializes eligibility, roster and slug checks with child creation per parent,
 so concurrent callers cannot take the same slot. It publishes the child, spawn
 mark and slug atomically, then releases the lock before sending the initial
 task. If that send fails, the error identifies the child already on the roster.
-A successful spawn acknowledges admission,
-not a completed turn. A child
-inherits the parent's workspace root, creates its own durable conversation,
-receives its own `AGENTS.md` snapshot, and starts from the delegated task rather
-than the parent's transcript.
+A successful spawn acknowledges admission, not a completed turn. A child runs
+in its own durable conversation, inherits the parent's workspace root, and
+checks the applicable `AGENTS.md` instructions. By default (`context: "fork"`), its
+initial head points to the history that the parent model saw before it requested
+the spawn. The delegated task and subsequent items belong to the child; later
+writes on either branch do not advance the other. With `context: "fresh"`, the
+child starts with no inherited history.
 
 When a historical child is reopened or woken, its open ancestors are prepared
 before its turn starts. That lets the direct parent receive even a completion
@@ -156,8 +158,8 @@ discovery. A backgroundable call returns structured running/completed state and
 an activity id alongside presentation text. Evaluator code can return the running state to the model, which can request a direct batch wait for completion.
 
 Children receive a short task/profile/name/slug and direct-parent briefing from
-existing spawn metadata, followed by the assigned task; no parent transcript is
-copied. Global/project instructions are independently assembled for each child.
+existing spawn metadata, followed by the assigned task. Forking shares immutable
+items; it does not copy a transcript or grant the parent's tool permissions.
 
 `subagent_list({relation, cursor?})` pages the caller's parent, siblings or direct
 children with readable names/slugs and a preferred reference. Structured results

@@ -4,6 +4,7 @@ import type {
   ConversationId,
   ConversationOverrides,
   ConversationRunner,
+  ItemId,
 } from "@harness/protocol";
 import type { SubagentsConfig } from "./config.ts";
 import { identity, isDismissed, rosterPage, spawnMark } from "./family.ts";
@@ -20,7 +21,7 @@ export async function depthOf(runner: ConversationRunner, id: ConversationId, bo
   return depth;
 }
 
-export const subagentArgs = z.strictObject({
+const delegation = z.strictObject({
   agent: z.string().describe("The agent to delegate to (one of the catalog names)."),
   name: z
     .string()
@@ -38,8 +39,16 @@ export const subagentArgs = z.strictObject({
   task: z.string().describe("The task for the subagent: its full prompt for this delegation."),
 });
 
-export type SpawnRequest = z.infer<typeof subagentArgs> & {
+export const subagentArgs = delegation.extend({
+  context: z
+    .enum(["fork", "fresh"])
+    .optional()
+    .describe("Fork the parent's history (default), or start fresh with only the assigned task."),
+});
+
+export type SpawnRequest = z.infer<typeof delegation> & {
   parent: ConversationId;
+  initialHead: ItemId | null;
   callId?: string;
   signal?: AbortSignal;
 };
@@ -67,8 +76,8 @@ async function waitForAdmission(previous: Promise<void>, signal?: AbortSignal) {
 /** One admissions owner per service; independent parents need not wait on one another. */
 export function createSpawnOperation(reader: ConfigReader, getRunner: () => ConversationRunner) {
   const pending = new Map<ConversationId, Promise<void>>();
-  return async ({ parent, callId, signal, ...input }: SpawnRequest) => {
-    const args = subagentArgs.safeParse(input);
+  return async ({ parent, initialHead, callId, signal, ...input }: SpawnRequest) => {
+    const args = delegation.safeParse(input);
     if (!args.success) throw new SpawnRejected(args.error.issues[0]!.message);
     const { agent, name, slug, task } = args.data;
     signal?.throwIfAborted();
@@ -113,6 +122,7 @@ export function createSpawnOperation(reader: ConfigReader, getRunner: () => Conv
       signal?.throwIfAborted();
       const child = await runner.createConversation({
         parentId: parent,
+        initialHead,
         childState: {
           plugin: "subagents",
           key: "spawn",

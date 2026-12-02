@@ -458,6 +458,7 @@ it("saves an interrupted restored grandchild's activity result to its cold direc
     await client.attach(root);
     const historicalChild = async (parent: ConversationId, slug: string) => {
       const { childId } = await subagents.spawn({
+        initialHead: null,
         parent,
         callId: slug,
         agent: "general",
@@ -521,6 +522,7 @@ it("inspects durable subagent trees over RPC and rejects client mutations withou
     const root = await first.client.create({});
     await first.client.attach(root.id);
     const child = await subagents.spawn({
+      initialHead: null,
       parent: root.id as ConversationId,
       agent: "explore",
       name: "Review authentication",
@@ -529,6 +531,7 @@ it("inspects durable subagent trees over RPC and rejects client mutations withou
     });
     await harness.service.whenIdle(child.childId);
     const nested = await subagents.spawn({
+      initialHead: null,
       parent: child.childId,
       agent: "general",
       name: "Check tests",
@@ -537,6 +540,7 @@ it("inspects durable subagent trees over RPC and rejects client mutations withou
     });
     await harness.service.whenIdle(nested.childId);
     const failed = await subagents.spawn({
+      initialHead: null,
       parent: root.id as ConversationId,
       agent: "explore",
       name: "Failed review",
@@ -545,6 +549,7 @@ it("inspects durable subagent trees over RPC and rejects client mutations withou
     });
     await harness.service.whenIdle(failed.childId);
     const active = await subagents.spawn({
+      initialHead: null,
       parent: child.childId,
       agent: "explore",
       name: "Live review",
@@ -629,6 +634,93 @@ it("inspects durable subagent trees over RPC and rejects client mutations withou
   }
 });
 
+it.each(["default", "fork", "fresh"] as const)(
+  "delegates with %s context and keeps each conversation's subsequent history independent",
+  async (mode) => {
+    const provider: ModelProvider = new FakeProvider([]);
+    const subagents = new SubagentsDefinition((): HarnessService => harness.service);
+    const harness = sharedHarness(provider, [
+      { id: "tools", tools: () => [new EchoTool()] },
+      activitiesPlugin,
+      subagents,
+    ]);
+    const childOutput = new GateProvider("Child conclusion");
+    try {
+      const { client, plugins } = await harness.connect();
+      const owner = (await client.create({})).id as ConversationId;
+      const childRequests: ModelRequest[] = [];
+      const parent = new FakeProvider([
+        toolStep("lookup", "echo", { text: "Prior evidence" }),
+        textStep("Earlier answer"),
+        [
+          { type: "message", content: [{ type: "text", text: "Parent is spawning a reviewer" }] },
+          ...toolStep("spawn-review", "subagent", {
+            agent: "general",
+            name: "Review",
+            slug: "review",
+            task: "Audit the decision",
+            ...(mode !== "default" && { context: mode }),
+          }),
+        ],
+        textStep("Parent continued"),
+      ]);
+      provider.stream = async function* (request, signal, ctx) {
+        if (ctx.conversationId === owner) {
+          if (userInputMatches(request, (text) => text.includes("Child conclusion")))
+            yield* textStep("Received");
+          else yield* parent.stream();
+        } else {
+          childRequests.push(request);
+          yield* childOutput.stream(request, signal);
+        }
+      };
+      await client.attach(owner);
+      await client.deliver(owner, "Earlier decision", "send");
+      await harness.service.whenIdle(owner);
+      await client.deliver(owner, "Delegate a review of that decision", "send");
+      await harness.service.whenIdle(owner);
+      const roster = await plugins.listSubagents(owner);
+      expect(roster.children).toHaveLength(1);
+      const child = roster.children[0]!.id as ConversationId;
+      await childOutput.started;
+      const items = childRequests[0]!.items.map(({ item }) => item);
+      const messages = items.flatMap((item) =>
+        item.type === "message" ? [textOf(item.content)] : [],
+      );
+      expect(messages.at(-1)).toContain("Audit the decision");
+      for (const text of [
+        "Earlier decision",
+        "Earlier answer",
+        "Delegate a review of that decision",
+      ])
+        expect(messages.includes(text)).toBe(mode !== "fresh");
+      expect(messages).not.toContain("Parent is spawning a reviewer");
+      expect(
+        items.flatMap((item) => ("callId" in item && item.callId === "lookup" ? [item.type] : [])),
+      ).toEqual(mode === "fresh" ? [] : ["tool_call", "tool_result"]);
+      expect(items.some((item) => "callId" in item && item.callId === "spawn-review")).toBe(false);
+
+      childOutput.release();
+      await harness.service.whenIdle(child);
+      const messagesIn = async (id: ConversationId) =>
+        (await client.history({ conversationId: id })).entries.flatMap((entry) =>
+          entry.kind === "item" && entry.item.type === "message"
+            ? [textOf(entry.item.content)]
+            : [],
+        );
+      const parentHistory = await messagesIn(owner);
+      const childHistory = await messagesIn(child);
+      expect(parentHistory).toContain("Parent continued");
+      expect(parentHistory).not.toContain(messages.at(-1));
+      expect(childHistory).toContain("Child conclusion");
+      expect(childHistory).not.toContain("Parent continued");
+    } finally {
+      childOutput.release();
+      await harness.close();
+    }
+  },
+);
+
 it("exposes distinct activity IDs for resumed turns and stops only the live owner's run over RPC", async () => {
   const launcher = new FakeProvider([
     toolStep("spawn", "subagent", {
@@ -652,10 +744,8 @@ it("exposes distinct activity IDs for resumed turns and stops only the live owne
       toolStep("send", "subagent_send", { to: "review", message: "Resume" }),
       textStep("Message accepted"),
     ]);
-    provider.stream = async function* (request, signal) {
-      const parent = request.items.some(
-        ({ item }) => "conversationId" in item && item.conversationId === owner,
-      );
+    provider.stream = async function* (request, signal, ctx) {
+      const parent = ctx.conversationId === owner;
       const lastInput = request.items.findLast(
         ({ item }) => item.type === "message" && item.role === "user",
       )?.item;
@@ -793,6 +883,7 @@ it("preserves sibling input in order through host shutdown and SQLite reopen wit
       await client.attach(parent);
       const spawn = (task: string) =>
         subagents.spawn({
+          initialHead: null,
           parent,
           agent: "general",
           name: task,
@@ -1028,6 +1119,7 @@ it("closes live descendants on dismissal, filters branches before paging and pub
     );
     for (let i = 0; i < 5; i++) {
       const child = await subagents.spawn({
+        initialHead: null,
         parent: root.id as ConversationId,
         agent: "general",
         name: `Task ${i}`,
@@ -1043,6 +1135,7 @@ it("closes live descendants on dismissal, filters branches before paging and pub
     // A retained parent's only dismissed child must not leave a stale expander.
     const retainedId = initial.children[1]!.id as ConversationId;
     const finished = await subagents.spawn({
+      initialHead: null,
       parent: retainedId,
       agent: "general",
       name: "Finished nested",
@@ -1057,6 +1150,7 @@ it("closes live descendants on dismissal, filters branches before paging and pub
     ).toBe(true);
     await harness.service.putPluginState("subagents", finished.childId, "dismissed", true);
     const active = await subagents.spawn({
+      initialHead: null,
       parent: middleId,
       agent: "general",
       name: "Live work",
