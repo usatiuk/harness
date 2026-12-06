@@ -102,6 +102,82 @@ test("opening runtime facts are inspectable as context, not chat or system instr
   await expect(page.getByText("Fixture local time: 12:08")).toBeVisible();
 });
 
+test("transcript tables wrap prose at words, respect column alignment and scroll locally", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(url + "?composer");
+  await page.waitForFunction(() => window.composerFixture !== undefined);
+  const markdown = [
+    "| Course | Status | Next deadline |",
+    "| :---: | --- | ---: |",
+    "| APR | ✅ Tasks 1–2 complete. Task 3 implemented and pushed; CI result not yet verified. | 8 Dec 2026 |",
+    "| APT | Two fuzzer tasks unchecked; soft deadlines passed. | 20 Jan 2027 (hard deadline) |",
+    "",
+    "| Item | Decision |",
+    "| --- | --- |",
+    "| Desktop tables | Give prose room to wrap without breaking ordinary words. |",
+    "| Context ring | Show the current estimate against the effective compaction threshold. |",
+    "| `read_file` / Gemini | Investigate with a concrete reproduction before changing paging. |",
+    "| Ghost activities | Publish the final activity exit even when the owner’s inbox is closed. |",
+  ].join("\n");
+  const show = (text: string) =>
+    page.evaluate((text) => {
+      window.composerFixture.setWork([
+        { kind: "assistant", id: "table-answer", turnId: "turn", text, streaming: false },
+      ]);
+    }, text);
+  await show(markdown);
+  const message = page.getByTestId("assistant-message").filter({ has: page.getByRole("table") });
+  const course = message.getByRole("table").first();
+  const decision = message.getByRole("table").last();
+  await expect(course.getByRole("columnheader", { name: "Course" })).toHaveCSS(
+    "text-align",
+    "center",
+  );
+  await expect(course.getByRole("columnheader", { name: "Status" })).toHaveCSS(
+    "text-align",
+    "start",
+  );
+  await expect(course.getByRole("cell", { name: "8 Dec 2026" })).toHaveCSS("text-align", "right");
+  await expect(decision.getByRole("row")).toHaveCount(5);
+  await message.screenshot({ path: testInfo.outputPath("transcript-tables-wide.png") });
+
+  await page.setViewportSize({ width: 720, height: 900 });
+  const brokenWords = await message.getByRole("table").evaluateAll((tables) => {
+    const broken: string[] = [];
+    for (const table of tables) {
+      const walker = document.createTreeWalker(table, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        for (const match of node.textContent!.matchAll(/\p{L}+/gu)) {
+          const range = document.createRange();
+          range.setStart(node, match.index);
+          range.setEnd(node, match.index + match[0].length);
+          if (range.getClientRects().length > 1) broken.push(match[0]);
+        }
+      }
+    }
+    return broken;
+  });
+  expect(brokenWords).toEqual([]);
+  await message.screenshot({ path: testInfo.outputPath("transcript-tables-narrow.png") });
+
+  // An unbreakable identifier should require scrolling the table, not the conversation.
+  await show(`${markdown}\n| Diagnostics | \`${"sample_identifier_".repeat(12)}\` |`);
+  const scroller = decision.locator("..");
+  await expect
+    .poll(() =>
+      scroller.evaluate((el) => {
+        el.scrollLeft = el.scrollWidth;
+        return el.scrollLeft;
+      }),
+    )
+    .toBeGreaterThan(0);
+  const transcript = page.locator(".conversation-scroll");
+  expect(await transcript.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
 test("running turns show Working before their first agent output", async ({ page }) => {
   await page.goto(url + "?composer");
   const pending = page.getByRole("status").filter({ hasText: /^Working$/ });
@@ -5277,32 +5353,39 @@ test("usage figures share a reading edge and the last note remains reachable at 
 });
 
 for (const theme of ["light", "dark"] as const) {
-  for (const [name, limits, used, expected, selectedModel, previousInput] of [
-    ["input", { maxInputTokens: 1000 }, 100, "10% of input limit"],
-    ["context", { contextWindow: 2000 }, 100, "5% of shared context window"],
-    ["both", { maxInputTokens: 1000, contextWindow: 2000 }, 100, "10% of input limit"],
-    ["output-only", { maxOutputTokens: 500 }, 100, "unknown"],
-    ["unknown", {}, 100, "unknown"],
-    ["zero", { maxInputTokens: 1000 }, 0, "0% of input limit"],
-    ["missing usage", { maxInputTokens: 1000 }, undefined, "unknown"],
+  for (const [name, used, capacity, expected, selectedModel, previousInput] of [
+    [
+      "estimated",
+      100,
+      { estimatedTokens: 300, thresholdTokens: 400 },
+      "75% of compaction threshold",
+    ],
+    ["unknown", 100, undefined, "unknown"],
+    ["at threshold", 0, { estimatedTokens: 2, thresholdTokens: 0 }, "100% of compaction threshold"],
     [
       "previous measurement",
-      { maxInputTokens: 1000 },
       undefined,
-      "10% of input limit",
+      { estimatedTokens: 10, thresholdTokens: 20 },
+      "50% of compaction threshold",
       "test",
       100,
     ],
-    ["other model", { maxInputTokens: 1000 }, 100, "unknown", "test-latest"],
+    ["other model", 100, { estimatedTokens: 10, thresholdTokens: 20 }, "unknown", "test-latest"],
   ] as const) {
     test(`${theme} context ring and usage with ${name}`, async ({ page }) => {
       await page.goto(url + "?composer");
       await page.waitForFunction(() => window.composerFixture !== undefined);
       await page.evaluate(
-        ({ limits, used, selectedModel, previousInput }) =>
-          window.composerFixture.setCapacity(limits, used, selectedModel, previousInput),
+        ({ capacity, used, selectedModel, previousInput }) =>
+          window.composerFixture.setCapacity(
+            { maxInputTokens: 1000, contextWindow: 2000 },
+            used,
+            selectedModel,
+            previousInput,
+            capacity,
+          ),
         {
-          limits,
+          capacity,
           used,
           selectedModel,
           previousInput,
@@ -5324,7 +5407,7 @@ for (const theme of ["light", "dark"] as const) {
       await trigger.click();
       const facts = page.locator(".context-facts");
       await expect(
-        facts.locator("dt", { hasText: "Input utilization" }).locator("+ dd"),
+        facts.locator("dt", { hasText: "Compaction utilization" }).locator("+ dd"),
       ).toHaveText(expected === "unknown" ? "Unavailable" : expected);
       const lastRequest = page.locator('dl[aria-label="Last request"]');
       await expect(
@@ -5353,11 +5436,11 @@ for (const theme of ["light", "dark"] as const) {
         conversation.locator("dt", { hasText: "Cache reporting" }).locator("+ dd"),
       ).toHaveText("2 of 3 requests");
       await expect(facts.locator("dt", { hasText: "Input limit" }).locator("+ dd")).toHaveText(
-        "maxInputTokens" in limits ? "1,000" : "Unavailable",
+        "1,000",
       );
       await expect(
         facts.locator("dt", { hasText: "Shared context window" }).locator("+ dd"),
-      ).toHaveText("contextWindow" in limits ? "2,000" : "Unavailable");
+      ).toHaveText("2,000");
       if (name === "unknown")
         await page.screenshot({ path: test.info().outputPath(`unknown-context-${theme}.png`) });
     });

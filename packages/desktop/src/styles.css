@@ -809,14 +809,38 @@ main {
 .cell p + p {
   margin-top: 14px;
 }
+.transcript-table-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+  margin-block: 0.6em;
+}
 .cell table {
   border-collapse: collapse;
-  max-width: 100%;
+  width: 100%;
+  font-size: calc(1em - 1px);
+  line-height: 1.5;
+  overflow-wrap: normal;
 }
 .cell td,
 .cell th {
-  border: 1px solid var(--line);
-  padding: 6px;
+  vertical-align: top;
+  padding: 0.65em 1em;
+}
+.cell :is(th, td):first-child {
+  padding-inline-start: 0;
+}
+.cell :is(th, td):last-child {
+  padding-inline-end: 0;
+}
+.cell th {
+  font-weight: 600;
+  border-bottom: 1px solid var(--line);
+}
+.cell th:not([align]) {
+  text-align: start;
+}
+.cell tbody tr + tr {
+  border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
 }
 .cell ul,
 .cell ol {

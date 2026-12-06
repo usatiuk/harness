@@ -16,7 +16,8 @@ storeContract("SqliteStore", () => new SqliteStore(":memory:", counterIdGenerato
 // Reconstruct prior formats so the production migrations run against their real constraints.
 const downgradeToSchema17 = (db: BetterSqlite3.Database) =>
   db.exec(
-    "ALTER TABLE items DROP CONSTRAINT items_turn_owner; ALTER TABLE items ALTER COLUMN turn_id SET NOT NULL;",
+    "ALTER TABLE model_usage DROP COLUMN compaction_capacity;" +
+      "ALTER TABLE items DROP CONSTRAINT items_turn_owner; ALTER TABLE items ALTER COLUMN turn_id SET NOT NULL;",
   );
 const downgradeToSchema16 = (db: BetterSqlite3.Database) => {
   downgradeToSchema17(db);

@@ -47,6 +47,7 @@ import type {
 } from "@harness/protocol";
 import {
   summarizeUsageRows,
+  compactionCapacitySchema,
   itemSchema,
   usageSchema,
   summarizeTurnUsage,
@@ -742,6 +743,9 @@ export class SqliteStore implements Store {
         model: input.model,
         purpose: input.purpose ?? null,
         request_duration_ms: input.requestDurationMs ?? null,
+        compaction_capacity: input.compactionCapacity
+          ? JSON.stringify(input.compactionCapacity)
+          : null,
         usage: JSON.stringify(input.usage),
         cost: input.cost,
         provider_usage:
@@ -984,6 +988,11 @@ function rowToModelUsage(row: Database["model_usage"]): ModelUsage {
     model: row.model,
     ...(row.purpose === null ? {} : { purpose: row.purpose }),
     ...(row.request_duration_ms === null ? {} : { requestDurationMs: row.request_duration_ms }),
+    ...(row.compaction_capacity === null
+      ? {}
+      : {
+          compactionCapacity: compactionCapacitySchema.parse(JSON.parse(row.compaction_capacity)),
+        }),
     usage: usageSchema.nullable().parse(JSON.parse(row.usage)) as Usage | null,
     cost: row.cost,
     ...(row.provider_usage === null

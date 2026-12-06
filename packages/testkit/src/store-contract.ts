@@ -755,10 +755,17 @@ export function storeContract(name: string, makeStore: () => Store): void {
         usage: { inputTokens: 100, outputTokens: 1, cachedReadTokens: 0 },
       });
       const billing = { inputTokens: 20_000, outputTokens: 2, cachedReadTokens: 0 };
-      await store.recordModelUsage({ ...base, usage: billing, inputTokensAreContext: false });
+      const compactionCapacity = { estimatedTokens: 140, thresholdTokens: 1000 };
+      await store.recordModelUsage({
+        ...base,
+        usage: billing,
+        inputTokensAreContext: false,
+        compactionCapacity,
+      });
       const summary = await store.summarizeModelUsage(conversation.id);
       expect(summary.usage.inputTokens).toBe(20_100);
       expect(summary.agentContext?.usage).toBeNull();
+      expect(summary.agentContext?.compactionCapacity).toEqual(compactionCapacity);
       expect(summary.contextMeasurements).toMatchObject([
         { provider: base.provider, model: base.model, inputTokens: 100 },
       ]);

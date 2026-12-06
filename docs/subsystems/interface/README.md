@@ -892,16 +892,12 @@ message inside Working, using its recorded origin, without a user bubble or fork
 action. TUI uses compact origin labels and a pending count; verbose mode reveals
 the message text. Neither client changes delivery order or model-facing content.
 
-The desktop ring uses the latest usable agent context measurement recorded for
-the selected provider/model. Requests without a single-prompt input count do not
-erase it, and naming/reviewer usage does not replace it. The TUI uses the latest
-agent checkpoint. A known max-input limit is the denominator (labeled Input
-limit); otherwise an advertised shared context window is used and labeled
-accordingly. The inspector shows both limits when known. The ring stays unfilled
-when usage or capacity is unavailable; it does not invent a percentage.
-Output-only limits do not
-establish input capacity; neither input-plus-output nor compaction's reserved
-threshold is substituted for a window. Last-turn
+The desktop ring shows the engine's estimated context relative to its effective
+auto-compaction threshold for the last agent request. It is full when compaction
+is due, and unknown when that request has no basis or the selected model differs.
+The inspector separately shows measured input and advertised input/window limits.
+The TUI continues to compare the latest agent input checkpoint to the model's
+input limit or shared context window. Last-turn
 totals include all model attempts owned by that turn, excluding separate
 child-conversation turns; throughput uses agent output divided by
 server-measured agent request time, including latency and excluding tool/approval
@@ -1117,6 +1113,9 @@ highlight. The bubble clips native paragraph-selection paint at its rounded boun
 
 Transcript rows use 6px vertical padding; user bubbles use 10px top and 6px
 bottom margins so consecutive messages and work summaries stay compact.
+Markdown tables in messages and expanded thinking use text one pixel smaller than
+the conversation, preserve column alignment, and separate rows without enclosing
+each cell in a border. Prose wraps between words; wide tables scroll locally.
 
 ## Async question forms
 

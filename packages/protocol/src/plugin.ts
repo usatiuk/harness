@@ -101,7 +101,7 @@ export interface AgentRequestContext {
   readonly toolNames: readonly string[];
   model: ModelIdentity;
   /** Pre-contribution compaction decision; omitted if no threshold, or already at it. */
-  capacity?: { estimatedTokens: number; thresholdTokens: number };
+  capacity?: import("./usage.ts").CompactionCapacity;
 }
 
 export interface Plugin extends ProviderTypeContributions {

@@ -1,5 +1,10 @@
 # Testing
 
+The desktop browser suite checks the compaction ring against engine-supplied
+estimates distinct from measured input and catalog limits, in both themes.
+Transcript table coverage exercises short labels beside prose, explicit Markdown
+alignment, and local scrolling for unbreakable content.
+
 Subagent messaging and shared-server RPC tests cover launch and send returning
 while the recipient is busy, steering within a turn, queued and post-reload
 turns receiving new owner-local activities, and stale activity IDs leaving later
@@ -410,6 +415,9 @@ adaptation, startup isolation, pagination, invalid catalogs, no replay after
 ambiguous disconnect, cancellation, permission inheritance, scoped children,
 credential target binding, redaction, resource-header isolation, and OAuth
 DCR/metadata clients/PKCE/refresh/restart/cancellation/expiry/logout.
+A loopback tool advertises an inaccurate output schema; eval must deliver
+the actual structured value or content-only result without replay, while
+invalid inputs stay local and remote tool errors remain errors.
 Config/protocol regressions cover legacy `direct` normalization, and a service
 regression verifies legacy overrides after SQLite reopen and successful continuation.
 The [tool-mode delivery plan](plans/cross-cutting/2026-10-17-simplify-mcp-and-remove-direct-mode.md)

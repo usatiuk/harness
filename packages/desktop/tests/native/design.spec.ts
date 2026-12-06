@@ -586,7 +586,9 @@ test("context and last-turn facts come from persisted model accounting and survi
       await expect(page.getByLabel("Last turn statistics")).toContainText("20 in");
       await expect(page.getByLabel("Last turn statistics")).toContainText("4 out");
       await expect(page.getByLabel("Last turn statistics")).toContainText(/\d+(?:\.\d+)? tok\/s/u);
-      await page.getByRole("button", { name: /^Context usage: 1% of /u }).click();
+      await page
+        .getByRole("button", { name: /^Context usage: \d+% of compaction threshold$/u })
+        .click();
       const popup = page.getByRole("dialog", { name: "Context and usage" });
       await expect(
         popup

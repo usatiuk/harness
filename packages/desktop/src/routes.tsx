@@ -1482,7 +1482,7 @@ export function createDesktopRouter(
         scrollShadows
         title={<ReasoningSummary label={label} text={cell.text} />}
       >
-        <Markdown remarkPlugins={[remarkGfm]} components={{ a: TranscriptLink }}>
+        <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
           {cell.text}
         </Markdown>
       </Disclosure>
@@ -1537,7 +1537,7 @@ export function createDesktopRouter(
           aria-busy={cell.streaming}
         >
           <div className="message-content">
-            <Markdown remarkPlugins={[remarkGfm]} components={{ a: TranscriptLink }}>
+            <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
               {cell.text}
             </Markdown>
           </div>
@@ -1563,6 +1563,15 @@ export function createDesktopRouter(
       );
     return <div className="cell muted">{cell.text}</div>;
   });
+  const markdownComponents = {
+    a: TranscriptLink,
+    table: ({ children }: { children?: ReactNode }) => (
+      <div className="transcript-table-scroll">
+        <table>{children}</table>
+      </div>
+    ),
+  };
+
   function TranscriptLink({
     href,
     children,

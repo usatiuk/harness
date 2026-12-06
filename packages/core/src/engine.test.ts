@@ -2309,6 +2309,9 @@ describe("Engine — compaction", () => {
       await engine.whenIdle(id);
       const history = await store.listOwnedItems(id);
       expect(compactions(history)).toHaveLength(visibility === "visible" ? 1 : 0);
+      const capacity = (await store.summarizeModelUsage(id)).agentContext?.compactionCapacity;
+      expect(capacity?.thresholdTokens).toBe(10_000);
+      expect(capacity!.estimatedTokens >= capacity!.thresholdTokens).toBe(visibility === "visible");
       // Never append an undelivered roster to the window being summarized, and never
       // refold indefinitely if the fresh roster alone is larger than the threshold.
       expect(

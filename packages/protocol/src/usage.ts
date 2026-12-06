@@ -2,6 +2,13 @@ import type { ConversationId, TurnId } from "./ids.ts";
 import type { ModelPricing, Usage } from "./model.ts";
 import type { Turn } from "./conversation.ts";
 import type { JsonValue } from "./rpc.ts";
+import { z } from "zod";
+
+export const compactionCapacitySchema = z.strictObject({
+  estimatedTokens: z.number().int().nonnegative(),
+  thresholdTokens: z.number().int().nonnegative(),
+});
+export type CompactionCapacity = z.infer<typeof compactionCapacitySchema>;
 
 /** One logical invocation's observed spend. A sidecar fact, never a transcript item. */
 export interface ModelUsage {
@@ -20,6 +27,8 @@ export interface ModelUsage {
   attempts?: number;
   /** Server-measured request consumption time; excludes subsequent tool dispatch. */
   requestDurationMs?: number;
+  /** Compaction basis for this request, not billable usage. */
+  compactionCapacity?: CompactionCapacity;
   /** Usage from the returned completion, or null when absent. With attempts > 1,
    * earlier provider calls are unaccounted and aggregate totals are lower bounds. */
   usage: Usage | null;
@@ -50,7 +59,7 @@ export interface ModelUsageSummary {
 
 export type AgentContextCheckpoint = Pick<
   ModelUsage,
-  "provider" | "model" | "turnId" | "usage" | "createdAt"
+  "provider" | "model" | "turnId" | "usage" | "createdAt" | "compactionCapacity"
 > & {
   lastRequest?: {
     usage: Usage | null;
@@ -137,6 +146,7 @@ export function summarizeUsageRows(rows: Iterable<ModelUsage>): ModelUsageSummar
         });
       }
       agentContext = {
+        ...(row.compactionCapacity && { compactionCapacity: row.compactionCapacity }),
         provider: row.provider,
         model: row.model,
         turnId: row.turnId,

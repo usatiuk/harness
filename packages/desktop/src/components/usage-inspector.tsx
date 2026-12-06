@@ -1,4 +1,3 @@
-import { inputCapacity } from "@harness/client-features";
 import type { ModelInfo } from "@harness/protocol";
 import type { State } from "@harness/client-features/transcript-reducer";
 import { Button, PopoverControl } from "../ui.tsx";
@@ -35,10 +34,13 @@ export function ContextUsage({
   const catalog = models.find(
     (model) => model.provider === selected.provider && model.model === selected.model,
   );
-  const { used, basis, percent } = inputCapacity(
-    catalog,
-    measurement?.inputTokens ?? (matches ? latest.usage?.inputTokens : undefined),
-  );
+  const used = measurement?.inputTokens ?? (matches ? latest.usage?.inputTokens : undefined);
+  const capacity = matches ? latest.compactionCapacity : undefined;
+  const percent = capacity
+    ? capacity.estimatedTokens >= capacity.thresholdTokens
+      ? 100
+      : Math.floor((100 * capacity.estimatedTokens) / capacity.thresholdTokens)
+    : undefined;
   const latestModel = models.find(
     (model) => model.provider === latest?.provider && model.model === latest?.model,
   );
@@ -46,7 +48,7 @@ export function ContextUsage({
   const usage = request ? request.usage : latest?.usage;
   const cached = request ? request.cachedReadTokens : usage?.cachedReadTokens || undefined;
   const coverage = state.cacheRead;
-  const utilization = percent === undefined ? unavailable : `${percent}% of ${basis}`;
+  const utilization = percent === undefined ? unavailable : `${percent}% of compaction threshold`;
   const total = (value: number) => `${state.usageIncomplete ? "≥" : ""}${tokens(value)}`;
   return (
     <PopoverControl
@@ -94,7 +96,11 @@ export function ContextUsage({
               <dd>{time(measurement.createdAt)}</dd>
             </>
           )}
-          <dt>Input utilization</dt>
+          <dt>Estimated context</dt>
+          <dd>{tokens(capacity?.estimatedTokens)}</dd>
+          <dt>Compaction threshold</dt>
+          <dd>{tokens(capacity?.thresholdTokens)}</dd>
+          <dt>Compaction utilization</dt>
           <dd>{utilization}</dd>
           <dt>Input limit</dt>
           <dd>{tokens(catalog?.maxInputTokens)}</dd>
@@ -145,7 +151,7 @@ export function ContextUsage({
         </dl>
       </section>
       <p className="field-hint">
-        Unsent draft not included.
+        Context figures are from the last agent request. Unsent draft not included.
         {state.usageIncomplete && (
           <>
             <br />

@@ -92,6 +92,7 @@ interface ModelUsageTable {
   model: string;
   purpose: string | null;
   request_duration_ms: number | null;
+  compaction_capacity: string | null;
   usage: string;
   cost: number | null;
   provider_usage: string | null;
@@ -214,6 +215,7 @@ CREATE TABLE model_usage (
   model TEXT NOT NULL,
   purpose TEXT,
   request_duration_ms REAL CHECK(request_duration_ms >= 0),
+  compaction_capacity TEXT,
   usage TEXT NOT NULL,
   cost REAL,
   provider_usage TEXT,
@@ -228,7 +230,7 @@ CREATE INDEX model_usage_turn ON model_usage(turn_id);
 CREATE INDEX turns_terminal ON turns(conversation_id, created_at DESC) WHERE status <> 'running';
 `;
 
-export const STORE_SCHEMA_VERSION = 18;
+export const STORE_SCHEMA_VERSION = 19;
 
 /** Fresh schema or supported additive upgrades; older formats remain unsupported. */
 export function initializeSchema(db: BetterSqlite3.Database): void {
@@ -384,6 +386,10 @@ export function initializeSchema(db: BetterSqlite3.Database): void {
       // Between-turn messages have no generating turn. Keep item IDs, links, and foreign keys.
       db.exec(`ALTER TABLE items ALTER COLUMN turn_id DROP NOT NULL;
         ALTER TABLE items ADD ${ITEM_TURN_CONSTRAINT};`);
+      version = 18;
+    }
+    if (version === 18) {
+      db.exec("ALTER TABLE model_usage ADD COLUMN compaction_capacity TEXT;");
       db.pragma(`user_version = ${STORE_SCHEMA_VERSION}`);
       return;
     }

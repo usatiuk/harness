@@ -34,6 +34,8 @@ A plugin can use its injected `ConversationRunner.scope(id, pluginId)` during
 or after the hook. Each lookup resolves the current activation. Its handle can
 look up services, emit events for that conversation, and deliver input attributed
 to that plugin; it never retargets a replacement activation after close and reopen.
+An existing conversation or tool scope can publish events while its activation
+is being disposed, even after dismissal has closed its inbox to new input.
 
 `deliver` acknowledges acceptance rather than turn completion. A detached drain
 loop owns the conversation until its inbox is empty. Work already waiting in the
@@ -150,6 +152,10 @@ defines authority. Omitted exposure means both interfaces.
 Function inputs can supply Zod or an already-authored JSON Schema with a parser.
 Core preserves the advertised JSON Schema and invokes its parser at the ordinary
 argument boundary, so external tool adapters do not need lossy schema conversion.
+MCP output schemas are advisory discovery metadata. Harness preserves a server's
+actual supported content, structured JSON (when present), and error status even
+when a successful result differs from the advertised output shape. It does not
+replay the operation. Input validation and content-block checks still apply.
 Custom inputs declare a JSON wrapper field and one text parser, optionally with
 a grammar. Turn-local model metadata selects raw text or the function wrapper,
 and unsupported grammar syntaxes are omitted. Eval uses the same mechanism with

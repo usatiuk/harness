@@ -9,6 +9,10 @@ configuration and live runtime state are not stored.
 
 ## Durable model
 
+Schema 19 adds a nullable compaction basis to request usage rows. Older rows
+have no recorded estimate/threshold; the desktop does not reconstruct either
+from current settings or billing usage.
+
 A conversation record stores:
 
 - Its id and creation time.

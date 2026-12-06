@@ -138,19 +138,20 @@ function workspaceKey(active: Item[]): string | undefined {
 
 type ContextNotice = Omit<Extract<PluginContextItem, { type: "context" }>, "data">;
 
-function noticesReachThreshold(
-  capacity: AgentRequestContext["capacity"],
+function capacityWithNotices(
+  basis: AgentRequestContext["capacity"],
   contributions: ItemAppend[] | undefined,
-): boolean {
-  if (!capacity || !contributions?.length) return false;
+): AgentRequestContext["capacity"] {
+  if (!basis || !contributions?.length) return basis;
   const items = contributions
     .flat()
     .flatMap((item) => (item.type === "context" ? [{ fromLog: true as const, item }] : []));
-  return (
-    items.length > 0 &&
-    capacity.estimatedTokens + estimateContextTokens({ tools: [], items }) >=
-      capacity.thresholdTokens
-  );
+  return items.length
+    ? {
+        ...basis,
+        estimatedTokens: basis.estimatedTokens + estimateContextTokens({ tools: [], items }),
+      }
+    : basis;
 }
 
 export type DeactivationResult = { status: "busy" } | { status: "deactivated" };
@@ -840,9 +841,7 @@ export class Engine {
       service: (key) => this.#service(owner, key, true),
       deliver: (content) =>
         this.#deliverToRuntime(owner, { source: { kind: "plugin", pluginId }, content }, "steer"),
-      emit: (event) => {
-        if (this.#inboxOpen(owner)) this.#emitPlugin({ ...event, conversationId: id });
-      },
+      emit: (event) => this.#emitFromRuntime(owner, { ...event, conversationId: id }),
     };
   }
 
@@ -1488,14 +1487,16 @@ export class Engine {
           type: "agentRequest",
           toolNames: requestTools.names,
           model: conversation.config.model,
-          ...(capacity.belowThreshold && { capacity: capacity.belowThreshold }),
+          ...(!capacity.shouldCompact && capacity.basis && { capacity: capacity.basis }),
         });
       // Don't sample an already-due window. Otherwise stage its notices: a large roster
       // can push the candidate over threshold, but was not delivered on the old window.
       const staged = capacity.shouldCompact ? undefined : await requestNotices();
+      const stagedBasis = capacityWithNotices(capacity.basis, staged);
       if (
         !compactedBeforeAttempt &&
-        (capacity.shouldCompact || noticesReachThreshold(capacity.belowThreshold, staged))
+        stagedBasis &&
+        stagedBasis.estimatedTokens >= stagedBasis.thresholdTokens
       ) {
         const folded = await this.#compact(
           "threshold",
@@ -1514,6 +1515,7 @@ export class Engine {
         }
       }
       const contributions = staged ?? (await requestNotices());
+      const basis = staged ? stagedBasis : capacityWithNotices(capacity.basis, contributions);
       signal.throwIfAborted();
       let requestHead = head;
       if (contributions.length) {
@@ -1562,6 +1564,7 @@ export class Engine {
           provider: conversation.config.model.provider,
           model: conversation.config.model.model,
           purpose: "agent",
+          ...(basis && { compactionCapacity: basis }),
           requestDurationMs: requestDurationMs ?? performance.now() - requestStarted,
           usage,
           cost: pricing && usage ? costOf(usage, pricing) : null,
@@ -2129,14 +2132,8 @@ export class Engine {
       service: (key) => this.#service(runtime, key),
       // Default the dispatching conversation onto the event so a plugin can't emit an
       // unscoped (and thus silently dropped) event; an explicit id in the event still wins.
-      emit: (event) => {
-        if (
-          this.#runtimes.get(conversation.id) === runtime &&
-          !this.#rootScopeUnavailable(conversation.id)
-        ) {
-          this.#emitPlugin({ conversationId: conversation.id, ...event });
-        }
-      },
+      emit: (event) =>
+        this.#emitFromRuntime(runtime, { conversationId: conversation.id, ...event }),
       // Plugin-origin delivery, fixed to `steer`, stamped with the dispatching tool's name.
       deliver: (content) =>
         this.#deliverToRuntime(
@@ -2515,7 +2512,7 @@ export class Engine {
     build: NewContextBuild,
   ): Promise<{
     shouldCompact: boolean;
-    belowThreshold?: AgentRequestContext["capacity"];
+    basis?: AgentRequestContext["capacity"];
     requestOutputLimit: number | undefined;
     compactionOutputLimit: number | undefined;
   }> {
@@ -2586,9 +2583,7 @@ export class Engine {
     const shouldCompact = estimate >= threshold;
     return {
       shouldCompact,
-      ...(!shouldCompact && {
-        belowThreshold: { estimatedTokens: estimate, thresholdTokens: threshold },
-      }),
+      basis: { estimatedTokens: estimate, thresholdTokens: threshold },
       requestOutputLimit,
       compactionOutputLimit:
         output !== undefined && info?.contextWindow !== undefined
@@ -2921,6 +2916,12 @@ export class Engine {
    */
   #emitKernel(event: KernelEvent): void {
     this.#broadcast(event);
+  }
+
+  #emitFromRuntime(runtime: Runtime, event: PluginEvent): void {
+    // Teardown can still report activity exits after inbox admission closes.
+    // A disposed activation must never publish into a replacement's stream.
+    if (this.#runtimes.get(runtime.conversation.id) === runtime) this.#emitPlugin(event);
   }
 
   /** Emit a plugin-defined event; the `ctx.emit` seam guarantees it carries a `conversationId`. */

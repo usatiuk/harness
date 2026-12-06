@@ -1,3 +1,4 @@
+import { compactionCapacitySchema } from "./usage.ts";
 import { contentBlockSchema, imageContentsSchema } from "./content.ts";
 import { z } from "zod";
 import { outputRefSchema } from "./tools.ts";
@@ -217,6 +218,7 @@ export const wireUsageSummarySchema = z.strictObject({
     .default(null),
   agentContext: z
     .strictObject({
+      compactionCapacity: compactionCapacitySchema.nullable().default(null),
       provider: z.string().min(1),
       model: z.string().min(1),
       turnId: idSchema,

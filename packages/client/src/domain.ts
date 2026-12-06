@@ -54,6 +54,9 @@ export const decodeUsageSummary = (summary: WireUsageSummary): ModelUsageSummary
   ...(summary.agentContext
     ? {
         agentContext: {
+          ...(summary.agentContext.compactionCapacity && {
+            compactionCapacity: summary.agentContext.compactionCapacity,
+          }),
           provider: summary.agentContext.provider,
           model: summary.agentContext.model,
           createdAt: summary.agentContext.createdAt,

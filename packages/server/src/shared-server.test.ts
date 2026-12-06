@@ -1159,10 +1159,15 @@ it("closes live descendants on dismissal, filters branches before paging and pub
     });
     await gate.started;
     expect((await connection.plugins.listSubagents(root.id as ConversationId)).running).toBe(1);
+    const nestedTurn = (await harness.service.getLatestTurn(active.childId))!.id;
     const events: unknown[] = [];
+    const nestedActivity: string[] = [];
     const unsubscribe = connection.plugins.subscribe(root.id as ConversationId, (event) => {
       if (event.type === "subagents.changed") events.push(event);
+      if (isActivityEvent(event) && event.id === nestedTurn && event.conversationId === middleId)
+        nestedActivity.push(event.type);
     });
+    await vi.waitFor(() => expect(nestedActivity).toEqual(["activity.started"]));
     const dismiss = async (to: string) => {
       await harness.service.deliver(root.id as ConversationId, `Dismiss task ${to}`, "send");
       await harness.service.whenIdle(root.id as ConversationId);
@@ -1170,6 +1175,8 @@ it("closes live descendants on dismissal, filters branches before paging and pub
     await dismiss(firstId);
     await dismiss(middleId);
     await vi.waitFor(() => expect(events).toHaveLength(2));
+    await vi.waitFor(() => expect(nestedActivity).toEqual(["activity.started", "activity.exited"]));
+    expect(connection.plugins.runningActivities(root.id as ConversationId)).toBe(0);
     expect(events).toContainEqual({
       type: "subagents.changed",
       conversationId: root.id,

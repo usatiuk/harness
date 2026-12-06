@@ -75,6 +75,7 @@ declare global {
         used?: number,
         selectedModel?: string,
         previousInput?: number,
+        compactionCapacity?: import("@harness/protocol").CompactionCapacity,
       ): void;
       worktreeSwitches: unknown[];
       worktreeDeletes: unknown[];
@@ -1141,7 +1142,7 @@ window.composerFixture = {
       view.state = { ...view.state, cells: view.state.cells.map((cell) => ({ ...cell })) };
     changed();
   },
-  setCapacity(limits, used, selectedModel = "test", previousInput) {
+  setCapacity(limits, used, selectedModel = "test", previousInput, compactionCapacity) {
     const inputTokens = used ?? previousInput;
     const usage =
       used === undefined ? null : { inputTokens: used, outputTokens: 1, cachedReadTokens: 0 };
@@ -1163,6 +1164,7 @@ window.composerFixture = {
           : [{ provider: "fixture", model: "test", inputTokens, createdAt: 0 }],
       cacheRead: { inputTokens: 100, cachedReadTokens: 20, reportedRequests: 2, totalRequests: 3 },
       agentContext: {
+        ...(compactionCapacity && { compactionCapacity }),
         provider: "fixture",
         model: "test",
         turnId: "agent-turn" as import("@harness/protocol").TurnId,

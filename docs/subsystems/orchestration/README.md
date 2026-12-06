@@ -179,7 +179,8 @@ The child stays on the roster and can receive later work.
 `subagent_dismiss({to})` resolves a direct child by ID or unambiguous name/slug,
 permanently closes its subtree (including owned background work), hides the
 branch and frees the roster slot. Queued messages, activity completions and later
-sends do not restart a dismissed branch.
+sends do not restart a dismissed branch. Attached clients still receive activity
+exits during teardown, including a grandchild turn tracked by its dismissed parent.
 GUI navigation omits dismissed branches before paging, including running counts
 and child expanders; completed-but-not-dismissed work remains. History and direct
 inspection/attachment remain available. The attached-root-scoped
