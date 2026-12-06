@@ -21,9 +21,9 @@ const CODEX_MODELS = OPENAI_MODELS.filter(
   customToolInput: { supported: true, grammars: ["lark"] },
   preferredEditTool: "patch",
   ...(model.supportsImages !== undefined ? { supportsImages: model.supportsImages } : {}),
-  // Operational ceilings inferred from Codex's working budgets plus the output reserve.
-  // These are assumptions, not verified backend limits; combined context remains unknown.
-  maxInputTokens: extendedWindow.has(model.model) ? 628_000 : 400_000,
+  // Use the assumed output-reserved working budget directly as an input bound;
+  // Codex does not establish a combined input/output window here.
+  maxInputTokens: extendedWindow.has(model.model) ? 500_000 : 272_000,
   ...(model.maxOutputTokens === undefined ? {} : { maxOutputTokens: model.maxOutputTokens }),
   ...(model.pricing === undefined ? {} : { pricing: model.pricing }),
   presets: model.presets.filter((entry) => entry.value !== "none"),

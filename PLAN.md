@@ -3,6 +3,9 @@
 [Tool and desktop friction](docs/plans/cross-cutting/2026-12-06-tool-and-desktop-friction.md)
 covers eval preview and bridge limits, advisory MCP result schemas, nested activity
 exits, transcript tables, and the compaction-relative desktop context ring.
+The patch follow-up reserves output once against a shared window, leaves an
+independent input limit intact, and uses the configured output ceiling when
+the provider omits its output maximum.
 
 [Static system prompt and dynamic context](docs/plans/cross-cutting/2026-11-29-static-prompt-dynamic-context.md)
 records the single runtime-notice path, static opening instructions, and verified

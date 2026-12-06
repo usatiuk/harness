@@ -5319,7 +5319,7 @@ test("context-only work has one Working owner and errors do not classify the gro
   await expect(page.locator(".work-items [role=alert]")).toHaveText("Original failure");
 });
 
-test("usage figures share a reading edge and the last note remains reachable at minimum size", async ({
+test("usage facts stay on single lines, share a reading edge and keep the last note reachable at minimum size", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 720, height: 520 });
@@ -5330,10 +5330,22 @@ test("usage figures share a reading edge and the last note remains reachable at 
     window.composerFixture.setCapacity(
       { maxInputTokens: 256_000, contextWindow: 300_000 },
       128_910,
+      "test",
+      undefined,
+      { estimatedTokens: 250_000, thresholdTokens: 250_000 },
     ),
   );
   await trigger.click();
   const popup = page.getByRole("dialog", { name: "Context and usage" });
+  const wrapped = await popup.locator("dt, dd").evaluateAll((cells) =>
+    cells.flatMap((cell) => {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      return range.getClientRects().length > 1 ? [cell.textContent] : [];
+    }),
+  );
+  expect(wrapped).toEqual([]);
+  expect(await popup.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   // Measure the text, not the grid cells: equal-width boxes can contain misaligned figures.
   const edges = await popup.locator("dd").evaluateAll((values) =>
     values.map((value) => {
@@ -5344,6 +5356,7 @@ test("usage figures share a reading edge and the last note remains reachable at 
   );
   expect(edges.length).toBeGreaterThan(1);
   expect(Math.max(...edges) - Math.min(...edges)).toBeLessThan(1);
+  await popup.screenshot({ path: test.info().outputPath("usage-facts.png") });
   const note = popup.getByText(/unsent draft/i);
   await popup.hover();
   await page.mouse.wheel(0, await popup.evaluate((element) => element.scrollHeight));
@@ -5354,23 +5367,18 @@ test("usage figures share a reading edge and the last note remains reachable at 
 
 for (const theme of ["light", "dark"] as const) {
   for (const [name, used, capacity, expected, selectedModel, previousInput] of [
-    [
-      "estimated",
-      100,
-      { estimatedTokens: 300, thresholdTokens: 400 },
-      "75% of compaction threshold",
-    ],
-    ["unknown", 100, undefined, "unknown"],
-    ["at threshold", 0, { estimatedTokens: 2, thresholdTokens: 0 }, "100% of compaction threshold"],
+    ["estimated", 100, { estimatedTokens: 300, thresholdTokens: 400 }, 75],
+    ["unknown", 100, undefined, undefined],
+    ["at threshold", 0, { estimatedTokens: 2, thresholdTokens: 0 }, 100],
     [
       "previous measurement",
       undefined,
       { estimatedTokens: 10, thresholdTokens: 20 },
-      "50% of compaction threshold",
+      50,
       "test",
       100,
     ],
-    ["other model", 100, { estimatedTokens: 10, thresholdTokens: 20 }, "unknown", "test-latest"],
+    ["other model", 100, { estimatedTokens: 10, thresholdTokens: 20 }, undefined, "test-latest"],
   ] as const) {
     test(`${theme} context ring and usage with ${name}`, async ({ page }) => {
       await page.goto(url + "?composer");
@@ -5394,21 +5402,24 @@ for (const theme of ["light", "dark"] as const) {
       await page.evaluate((theme) => {
         document.documentElement.dataset.theme = theme;
       }, theme);
-      const trigger = page.getByRole("button", { name: `Context usage: ${expected}`, exact: true });
+      const trigger = page.getByRole("button", {
+        name: `Context usage: ${expected === undefined ? "unknown" : `${expected}% of compaction threshold`}`,
+        exact: true,
+      });
       await expect(trigger).toBeVisible();
       const ring = trigger.locator(".context-ring");
       await expect(ring).toHaveCSS("width", "16px");
       await expect(ring).toHaveCSS("height", "16px");
       await expect(ring.locator("[stroke-dashoffset]")).toHaveAttribute(
         "stroke-dashoffset",
-        String(100 - (parseInt(expected, 10) || 0)),
+        String(100 - (expected ?? 0)),
       );
       await trigger.screenshot({ path: test.info().outputPath(`capacity-${theme}-${name}.png`) });
       await trigger.click();
       const facts = page.locator(".context-facts");
       await expect(
         facts.locator("dt", { hasText: "Compaction utilization" }).locator("+ dd"),
-      ).toHaveText(expected === "unknown" ? "Unavailable" : expected);
+      ).toHaveText(expected === undefined ? "Unavailable" : `${expected}% of threshold`);
       const lastRequest = page.locator('dl[aria-label="Last request"]');
       await expect(
         lastRequest

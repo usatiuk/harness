@@ -148,7 +148,9 @@ describe("QuickJS evaluator", () => {
     // Leave room for eight requests and response envelopes; the ninth response cannot fit.
     const text = "x".repeat(32 * 1024 * 1024 - 1024) + "終";
     const output: ContentBlock[] = [];
-    const result = await new QuickJsEvaluator().evaluate(
+    // This exercises byte accounting, not decode speed. Let the existing 15 s test
+    // deadline bound stalls rather than racing the production 5 s guest CPU limit.
+    const result = await new QuickJsEvaluator(15_000).evaluate(
       `for (let i = 0; i < 9; i++) {
         const value = await tools.call("large", {});
         emit([value.length, value.slice(-1)]);

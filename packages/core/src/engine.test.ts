@@ -2209,7 +2209,7 @@ describe("Engine — compaction", () => {
   it.each([
     { maxOutputTokens: 1_048_576, requestLimit: 128_000 },
     { maxOutputTokens: 65_536, requestLimit: undefined },
-    { maxOutputTokens: undefined, requestLimit: undefined },
+    { maxOutputTokens: undefined, requestLimit: 128_000 },
   ])(
     "keeps short turns below the compaction trigger with output capacity $maxOutputTokens",
     async ({ maxOutputTokens, requestLimit }) => {
@@ -2234,8 +2234,8 @@ describe("Engine — compaction", () => {
     },
   );
 
-  it.each([{}, { contextWindow: 10000 }, { maxInputTokens: 8000 }, { maxOutputTokens: 1000 }])(
-    "does not invent an automatic threshold from incomplete capacity %j",
+  it.each([{}, { maxOutputTokens: 1000 }])(
+    "does not invent an automatic threshold without an input or context bound %j",
     async (limits) => {
       const provider = new RecordingProvider([textStep("one"), textStep("two")], limits);
       const { engine, store } = setup([], {
@@ -2248,15 +2248,49 @@ describe("Engine — compaction", () => {
       await engine.deliver(conv.id, userInput("second"));
       await engine.whenIdle(conv.id);
       expect(compactions(await store.listOwnedItems(conv.id))).toHaveLength(0);
+      expect(
+        (await store.summarizeModelUsage(conv.id)).agentContext?.compactionCapacity,
+      ).toBeUndefined();
       await engine.compact(conv.id);
       expect(compactions(await store.listOwnedItems(conv.id))).toHaveLength(1);
+    },
+  );
+  it.each([
+    { advertised: undefined, canCap: true, threshold: 131_461, requestCap: 128_000 },
+    { advertised: undefined, canCap: false, threshold: 131_461, requestCap: undefined },
+    { advertised: 200_000, canCap: true, threshold: 131_461, requestCap: 128_000 },
+    { advertised: 200_000, canCap: false, threshold: 60_901, requestCap: undefined },
+  ])(
+    "publishes the shared-window trigger with advertised output $advertised and request cap support $canCap",
+    async ({ advertised, canCap, threshold, requestCap }) => {
+      const provider = Object.assign(
+        new RecordingProvider([textStep("first"), textStep("summary")], {
+          contextWindow: 262_144,
+          ...(advertised !== undefined && { maxOutputTokens: advertised }),
+        }),
+        { supportsMaxOutputTokens: canCap },
+      );
+      const { engine, store } = setup([], {
+        providers: () => [provider],
+        policies: () => ({ compaction: modelCompaction }),
+      });
+      const { id } = await store.createConversation(newConversationInput(CONFIG));
+      await engine.deliver(id, userInput("short"));
+      await engine.whenIdle(id);
+      expect((await store.summarizeModelUsage(id)).agentContext?.compactionCapacity).toMatchObject({
+        thresholdTokens: threshold,
+      });
+      expect(await engine.compact(id)).toBe("compacted");
+      expect(provider.requests.map((request) => request.maxOutputTokens)).toEqual([
+        requestCap,
+        requestCap,
+      ]);
     },
   );
   it("compacts immediately when the output reserve leaves no positive input allowance", async () => {
     const provider = new RecordingProvider([textStep("done")], {
       maxInputTokens: 1000,
-      maxOutputTokens: 2000,
-      contextWindow: 5000,
+      contextWindow: 2000,
     });
     const { engine, store } = setup([], {
       providers: () => [provider],
@@ -2267,6 +2301,13 @@ describe("Engine — compaction", () => {
     await engine.deliver(conversation.id, userInput("run"));
     await engine.whenIdle(conversation.id);
     expect(compactions(await store.listOwnedItems(conversation.id))).toHaveLength(1);
+    // Unknown output capacity defaults to the ceiling for budgeting, but the
+    // actual shared window is smaller, so do not send an impossible output cap.
+    expect(provider.requests[0]?.maxOutputTokens).toBeUndefined();
+    expect(
+      (await store.summarizeModelUsage(conversation.id)).agentContext?.compactionCapacity
+        ?.thresholdTokens,
+    ).toBe(0);
     const data = (await store.listOwnedItems(conversation.id)).find(
       (item) => item.type === "plugin_data" && item.plugin === contextNoticesPlugin.id,
     );
@@ -2324,7 +2365,7 @@ describe("Engine — compaction", () => {
       });
     },
   );
-  it.each([{}, { contextWindow: 10000 }, { maxInputTokens: 8000 }, { maxOutputTokens: 1000 }])(
+  it.each([{}, { contextWindow: 200_000 }, { maxInputTokens: 8000 }, { maxOutputTokens: 1000 }])(
     "honors an explicit threshold with incomplete capacity metadata %j",
     async (limits) => {
       const provider = new RecordingProvider(
@@ -2350,14 +2391,13 @@ describe("Engine — compaction", () => {
     },
   );
   it.each([
-    { input: 6200, maxInput: 8000, configured: undefined, folds: 0 },
-    { input: 6500, maxInput: 8000, configured: undefined, folds: 0 },
-    { input: 7000, maxInput: 8000, configured: undefined, folds: 1 },
+    { input: 7500, maxInput: 8000, configured: undefined, folds: 0 },
+    { input: 8000, maxInput: 8000, configured: undefined, folds: 1 },
     { input: 6200, maxInput: 8000, configured: 6000, folds: 1 },
     { input: 6200, maxInput: 8000, configured: 20000, folds: 0 },
-    { input: 8000, maxInput: undefined, configured: undefined, folds: 1 },
-    { input: 7500, maxInput: 20000, configured: undefined, folds: 0 },
-    { input: 8200, maxInput: 20000, configured: undefined, folds: 1 },
+    { input: 8000, maxInput: undefined, configured: undefined, folds: 0 },
+    { input: 9000, maxInput: undefined, configured: undefined, folds: 1 },
+    { input: 8200, maxInput: 20000, configured: undefined, folds: 0 },
     { input: 9000, maxInput: 20000, configured: undefined, folds: 1 },
   ])(
     "compacts at the effective threshold for $input input tokens, max $maxInput, configured $configured",
@@ -2395,12 +2435,9 @@ describe("Engine — compaction", () => {
     },
   );
   it.each([
-    { maxInput: 8000, maxOutput: 1000, input: 7000, folds: 1 },
-    { maxInput: 400000, maxOutput: 128000, input: 100000, folds: 0 },
-    { maxInput: 400000, maxOutput: 128000, input: 260000, folds: 0 },
-    { maxInput: 400000, maxOutput: 128000, input: 268000, folds: 1 },
-    { maxInput: 628000, maxOutput: 128000, input: 480000, folds: 0 },
-    { maxInput: 628000, maxOutput: 128000, input: 490000, folds: 1 },
+    { maxInput: 8000, maxOutput: 1000, input: 7000, folds: 0 },
+    { maxInput: 400000, maxOutput: 128000, input: 390000, folds: 0 },
+    { maxInput: 400000, maxOutput: 128000, input: 393000, folds: 1 },
   ])(
     "uses independent limits $maxInput/$maxOutput for $input input tokens",
     async ({ maxInput, maxOutput, input, folds }) => {
@@ -2856,7 +2893,6 @@ describe("Engine — compaction", () => {
 
     expect(provider.requests).toHaveLength(2);
     expect(provider.requests[1]!.toolChoice).toBe("none");
-    expect(provider.requests[1]!.maxOutputTokens).toBeUndefined();
     expect(provider.requests[1]!.tools).toEqual(provider.requests[0]!.tools);
     expect(shapeOf(compactedWindow(await store.listActiveItems(conv.id)))).toEqual([
       "compaction:manual summary",
@@ -3405,7 +3441,6 @@ describe("Engine — compaction", () => {
             !request.items.map(({ item }) => String(item.type)).includes("provider_output"),
         ),
       ).toBe(true);
-      expect(requests[1]!.maxOutputTokens).toBeUndefined();
       const history = await store.listActiveItems(conv.id);
       // The overflow compactor consumes the already-selected request (including its invisible
       // companion), not the post-overflow diagnostic, its own summary, or its continuation call.
@@ -3908,9 +3943,9 @@ describe("Engine — context injection", () => {
     const firstCall = history.find((item) => item.type === "tool_call");
     expect(firstCall!.parent).toBe(toolRequestHead);
     expect(data.some((item) => item.id === toolRequestHead)).toBe(true);
-    // The existing policy reserves one output and 2% input headroom; a matching provider
-    // checkpoint contributes its reported input, not an independent local-only estimate.
-    expect(data.at(-1)).toMatchObject({ data: { thresholdTokens: 8_800 } });
+    // Independent input capacity needs only headroom. The compatible checkpoint
+    // supplies its reported input, not an independent local-only estimate.
+    expect(data.at(-1)).toMatchObject({ data: { thresholdTokens: 9_800 } });
     expect((data.at(-1)!.data as { estimatedTokens: number }).estimatedTokens).toBeGreaterThan(
       7_000,
     );

@@ -2396,7 +2396,9 @@ export class Engine {
         ...(draft.tools ? { tools: draft.tools } : {}),
 
         ...(draft.toolChoice ? { toolChoice: draft.toolChoice } : {}),
-        ...(draft.maxOutputTokens !== undefined ? { maxOutputTokens: draft.maxOutputTokens } : {}),
+        ...(draft.maxOutputTokens !== undefined && provider.supportsMaxOutputTokens !== false
+          ? { maxOutputTokens: draft.maxOutputTokens }
+          : {}),
         ...(provider.providerOptions !== undefined
           ? { providerOptions: provider.providerOptions }
           : {}),
@@ -2518,27 +2520,29 @@ export class Engine {
   }> {
     const info = findModel(this.host.providers.listModels(), conversation.config.model);
     const advertisedOutput = info?.maxOutputTokens;
+    const canCap =
+      this.host.providers.get(conversation.config.model.provider).supportsMaxOutputTokens !== false;
+    const output = Math.min(
+      advertisedOutput ?? this.outputTokenCeiling,
+      canCap ? this.outputTokenCeiling : Infinity,
+    );
+    // A smaller combined window already enforces the ceiling. Sending the full
+    // ceiling anyway can request more tokens than that provider can ever return.
     const requestOutputLimit =
-      advertisedOutput !== undefined &&
-      advertisedOutput > this.outputTokenCeiling &&
-      this.host.providers.get(conversation.config.model.provider).supportsMaxOutputTokens !== false
-        ? this.outputTokenCeiling
+      canCap &&
+      (advertisedOutput === undefined || output < advertisedOutput) &&
+      (info?.contextWindow === undefined || output < info.contextWindow)
+        ? output
         : undefined;
-    const output = requestOutputLimit ?? advertisedOutput;
     const contextInput =
-      info?.contextWindow !== undefined && output !== undefined
-        ? info.contextWindow - output
-        : undefined;
+      info?.contextWindow !== undefined ? Math.max(0, info.contextWindow - output) : undefined;
     const input =
       info?.maxInputTokens === undefined
         ? contextInput
         : Math.min(info.maxInputTokens, contextInput ?? Infinity);
     const headroom = input === undefined ? 0 : Math.ceil(input * 0.02);
-    // The next answer must also fit as input when the following request compacts it.
-    const automatic =
-      input !== undefined && output !== undefined
-        ? Math.max(0, input - output - headroom)
-        : undefined;
+    // The shared window already reserves the reply. A separate input limit bounds input alone.
+    const automatic = input === undefined ? undefined : input - headroom;
     const threshold = Math.min(
       conversation.config.compaction?.thresholdTokens ?? Infinity,
       automatic ?? Infinity,
@@ -2586,7 +2590,7 @@ export class Engine {
       basis: { estimatedTokens: estimate, thresholdTokens: threshold },
       requestOutputLimit,
       compactionOutputLimit:
-        output !== undefined && info?.contextWindow !== undefined
+        info?.contextWindow !== undefined
           ? Math.max(0, Math.min(output, info.contextWindow - estimate - headroom))
           : requestOutputLimit,
     };

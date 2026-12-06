@@ -19,3 +19,19 @@ checks in light/dark themes. These were browser checks, not native WebView tests
 
 On Windows with Node 26.13.0 and two Vitest workers, `npm run check` passed
 typechecking, lint, formatting and 2,219 tests (82 skipped).
+
+## Patch follow-up
+
+- [x] Derive the automatic threshold using one shared-window output reservation;
+      use the configured output ceiling when the provider omits its maximum.
+- [x] Shorten the inspector's cached-input label and utilization value and verify
+      their rendered rows fit without wrapping.
+- [x] Isolate the eval data-budget test from the independent CPU budget. On the
+      previous commit, hosted Windows reached the five-second CPU limit first.
+
+Windows `npm run check` passed (2,217 tests; 82 skipped), and 11 headless Edge
+checks passed including measurements at 720×520. The 262,144-token shared-window
+regression records a 131,461-token trigger with the default 128,000-token output
+budget. Codex no longer pads its independent working input bounds to compensate
+for the old subtraction. The release workflow checks and signs the patch draft;
+verify its manifest and assets before publication.

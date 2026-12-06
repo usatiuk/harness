@@ -133,20 +133,25 @@ Global `compaction.thresholdTokens` accepts a positive integer input-token count
 unset means automatic. The usable input limit is the smaller known bound from
 `maxInputTokens` and `contextWindow - outputBudget`. Either bound alone is
 sufficient; separate input/output limits do not imply a combined context window.
-The output budget is the advertised output maximum, reduced by the global
-`outputTokenCeiling` (128,000 by default) when the transport supports request caps.
-With an input limit and an output budget, the automatic threshold is
-`max(0, inputLimit - outputBudget - ceil(0.02 * inputLimit))`, reserving the
-answer's capacity in the next input plus a fixed 2% estimation cushion. A zero
+Use the advertised output maximum if known; otherwise budget the configured
+`outputTokenCeiling` (128,000 by default). A transport that supports request caps
+can also reduce a larger advertised maximum to that ceiling. The automatic
+threshold is `inputLimit - ceil(0.02 * inputLimit)` with the usable input limit
+floored at zero. Reserve output **once** in a shared window; an independent
+input limit describes input alone and needs no output deduction. For example, a
+400,000-token shared window with a 128,000-token reserve compacts at 266,560
+estimated input tokens. An independent 400,000-token input limit without a
+shared window instead compacts at 392,000. A zero
 allowance triggers as early as possible rather than silently disabling compaction.
 An explicit threshold can trigger earlier and remains usable with any missing
 capacity metadata. Without either an explicit threshold or enough metadata for
 automatic calculation, proactive compaction is unavailable.
 
-When the ceiling reduces the advertised maximum, the engine also sends it on
-agent and compaction requests. A known combined window can further reduce the
-compaction allowance, using the same 2% cushion. Providers can apply a smaller
-request default or preset.
+On capable transports, agent requests send the ceiling when the output maximum
+is missing or larger, unless the shared window itself already enforces it.
+A known combined window can further reduce the compaction allowance, using the
+same 2% cushion. Transports without request-cap support use the budget for
+estimation only. Providers can apply a smaller request default or preset.
 
 Desktop Settings and TUI selected-host defaults expose the same nullable scalar
 through `app.settings`. Clearing it removes the global setting. It cannot be set

@@ -249,7 +249,9 @@ not merely the server home. Do not seed or restore fixture accounts in dev stora
 ## Global compaction threshold
 
 The engine suite covers automatic/configured thresholds, partial and absent
-capacity metadata, independent input/output limits, zero automatic allowances,
+capacity metadata, a single output reservation for shared windows (none from an
+independent input limit), zero automatic allowances, the fallback output ceiling
+on capable and uncappable transports, the threshold persisted for the context ring,
 cached-input checkpoints, appended large tool results, two compactions between
 tool steps in one turn, and changed model/provider options. Explicit thresholds
 remain active when metadata is incomplete. Configuration tests reject

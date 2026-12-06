@@ -56,6 +56,7 @@ profile, and plugin-owned model selections.
 `ModelInfo.contextWindow` and `ModelInfo.maxOutputTokens` describe the hard
 capacity of one provider/model pair. The engine bounds its output reservation
 by the global `outputTokenCeiling` when the transport can send an output cap.
+If the advertised output maximum is missing, the ceiling is also the budget estimate.
 `ModelRequest.maxOutputTokens` is the separate per-invocation cap. An adapter
 can lower it to honor a smaller configured request default. Codex rejects
 `max_output_tokens`, so it retains the advertised output maximum for capacity math.
@@ -64,8 +65,8 @@ can lower it to honor a smaller configured request default. Codex rejects
 claiming a combined context window. `reasoning` carries explicit support,
 adaptive/legacy/always-on thinking flags and advertised effort levels/defaults;
 absence means unknown and an explicit false remains false. These informational
-fields do not invent request controls or presets. Proactive compaction uses a known
-input bound plus an output reservation, without requiring a combined context window.
+fields do not invent request controls or presets. Proactive compaction reserves
+output only from a shared context window, never from an independent input bound.
 An explicit compaction threshold remains usable when capacity metadata is incomplete.
 
 Catalogs are explicit and may apply complete per-model capacity overrides where
@@ -229,9 +230,12 @@ models, GPT-6.1 Sol and GPT-6 Astra reject `none`. GPT-6.1 Terra accepts `none`.
 The [Codex CLI 0.171.0 catalog](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/models-manager/models.json)
 lists image input and patch support on these entries. GPT-6.2 Sol and GPT-6.1
 Sol/Terra advertise a default working window of 500,000 tokens. The other listed
-GPT-6 and GPT-5.6 models use 272,000. Harness keeps the existing budget convention
-of adding a 128,000 output reserve to those figures, yielding ceilings of
-628,000 and 400,000 without claiming a verified combined window. Codex offers
+GPT-6 and GPT-5.6 models use 272,000. Harness treats these as output-reserved
+working input budgets, not verified combined windows. The engine now uses
+independent input limits directly, so the catalog no longer adds synthetic
+128,000-token padding. With 2% headroom the automatic thresholds are 490,000
+and 266,560 respectively, unless the user configures a lower threshold or
+overrides the model's capacity. Codex offers
 `low` through `max` in Harness. GPT-6.2 Sol/Astra, GPT-6.1 Sol/Terra, GPT-6 Astra,
 and GPT-5.6 Sol default to `low`. The other entries default to `medium`. `ultra`
 is Codex orchestration. The roster excludes retired GPT-5.5 and hidden internal

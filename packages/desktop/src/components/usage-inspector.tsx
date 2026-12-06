@@ -48,7 +48,6 @@ export function ContextUsage({
   const usage = request ? request.usage : latest?.usage;
   const cached = request ? request.cachedReadTokens : usage?.cachedReadTokens || undefined;
   const coverage = state.cacheRead;
-  const utilization = percent === undefined ? unavailable : `${percent}% of compaction threshold`;
   const total = (value: number) => `${state.usageIncomplete ? "≥" : ""}${tokens(value)}`;
   return (
     <PopoverControl
@@ -59,7 +58,7 @@ export function ContextUsage({
         <Button
           variant="ghost"
           className="context-control"
-          aria-label={`Context usage: ${percent === undefined ? "unknown" : utilization}`}
+          aria-label={`Context usage: ${percent === undefined ? "unknown" : `${percent}% of compaction threshold`}`}
         >
           <svg
             className="context-ring"
@@ -101,7 +100,7 @@ export function ContextUsage({
           <dt>Compaction threshold</dt>
           <dd>{tokens(capacity?.thresholdTokens)}</dd>
           <dt>Compaction utilization</dt>
-          <dd>{utilization}</dd>
+          <dd>{percent === undefined ? unavailable : `${percent}% of threshold`}</dd>
           <dt>Input limit</dt>
           <dd>{tokens(catalog?.maxInputTokens)}</dd>
           <dt>Shared context window</dt>
@@ -133,7 +132,7 @@ export function ContextUsage({
           <dd>{total(state.usage.inputTokens)}</dd>
           <dt>Output</dt>
           <dd>{total(state.usage.outputTokens)}</dd>
-          <dt>Cached input (reported requests)</dt>
+          <dt>Cached input</dt>
           <dd>
             {cachedInput(
               coverage?.reportedRequests ? coverage.cachedReadTokens : undefined,
