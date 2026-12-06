@@ -60,7 +60,7 @@ export function evaluatorTool(
     execute: async (args, ctx) => {
       if (!ctx.codeTools) throw new Error("evaluator invocation bridge missing");
       const spill = ctx.service(OUTPUT_SPILL_SERVICE) as OpenOutputSpill | undefined;
-      const output = new BoundedToolOutput(() => spill?.(ctx));
+      const output = new BoundedToolOutput(() => spill?.(ctx, "prefix"));
       let result;
       let content;
       try {

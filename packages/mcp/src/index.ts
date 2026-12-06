@@ -174,6 +174,9 @@ export class McpRuntime {
           const readOnly =
             descriptor.annotations?.readOnlyHint === true &&
             descriptor.annotations?.destructiveHint !== true;
+          // Keep the advertised output shape for discovery, not as a reason for the SDK
+          // to discard an already-executed call's result. Keep its input/header metadata.
+          const { outputSchema, ...callDefinition } = descriptor;
           const tool: Tool = {
             name,
             description: `[${id}/${descriptor.name}] ${descriptor.description ?? descriptor.name}`,
@@ -187,7 +190,7 @@ export class McpRuntime {
               },
             },
             exposure: { direct: false, code: true },
-            ...(descriptor.outputSchema ? { outputSchema: descriptor.outputSchema } : {}),
+            ...(outputSchema ? { outputSchema } : {}),
             execute: async (args, ctx) => {
               const timeout = Math.ceil(limits.executionSeconds * 1000);
               const deadline = AbortSignal.timeout(timeout);
@@ -196,7 +199,11 @@ export class McpRuntime {
                 const result = await toolRequest.run(signal, () =>
                   connection.client.callTool(
                     { name: descriptor.name, arguments: args as Record<string, unknown> },
-                    { signal, timeout },
+                    {
+                      signal,
+                      timeout,
+                      ...(outputSchema ? { toolDefinition: callDefinition } : {}),
+                    },
                   ),
                 );
                 const images = imageContentsSchema.safeParse(

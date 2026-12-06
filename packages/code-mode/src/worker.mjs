@@ -16,7 +16,6 @@ let executing = false;
 let interrupted = false;
 let closed = false;
 let requestSeq = 0;
-let requestBytes = 0;
 const pending = new Map();
 runtime.setInterruptHandler(() => {
   if (executing && performance.now() - sliceStart >= cpuRemaining) interrupted = true;
@@ -56,9 +55,14 @@ function stringify(handle) {
     }
   });
 }
+const jsonParse = vm.getProp(vm.global, "JSON").consume((json) => vm.getProp(json, "parse"));
 function decode(json) {
-  // The host serialized a bounded JSON value. Parsing is guest computation too.
-  return guest(() => vm.unwrapResult(vm.evalCode(`JSON.parse(${JSON.stringify(json)})`)));
+  // Pass data, not a quoted copy of the entire response as JavaScript source.
+  return guest(() =>
+    vm
+      .newString(json)
+      .consume((text) => vm.unwrapResult(vm.callFunction(jsonParse, vm.undefined, text))),
+  );
 }
 function request(name, args) {
   if (closed) throw new Error("code invocation ended");
@@ -66,8 +70,7 @@ function request(name, args) {
     throw new Error("code tool submission limit exceeded");
   const message = { type: "request", id: requestSeq, name, args };
   const bytes = Buffer.byteLength(JSON.stringify(message));
-  if (bytes > limits.bridgeBytes || (requestBytes += bytes) > limits.totalBridgeBytes)
-    throw new Error("code request data limit exceeded");
+  if (bytes > limits.requestBytes) throw new Error("code request data limit exceeded");
   const deferred = vm.newPromise();
   pending.set(requestSeq, { deferred });
   parentPort.postMessage(message);
@@ -80,7 +83,8 @@ function install(name, fn) {
 }
 install("__call", (name, args) => {
   const raw = stringify(args);
-  if (Buffer.byteLength(raw) > limits.bridgeBytes) throw new Error("code arguments limit exceeded");
+  if (Buffer.byteLength(raw) > limits.requestBytes)
+    throw new Error("code arguments limit exceeded");
   return request(vm.getString(name), JSON.parse(raw));
 });
 install("__emit", (value, isContent) => {
@@ -106,15 +110,12 @@ delete globalThis.__call;
 delete globalThis.__emit;
 globalThis.tools = Object.freeze({
   call: async (name, args) => {
-    const result = await nativeCall(String(name), args);
-    if (result.status === "error") {
+    const [status, result] = await nativeCall(String(name), args);
+    if (status === "error") {
       const error = new Error(result.forModel.map(block => block.text).join(""));
       error.result = result; throw error;
     }
-    return result.structured === undefined || result.forModel.some(block => block.type === "image") ? {
-      content: result.forModel, status: result.status, full: result.full, annotations: result.annotations,
-      ...(result.structured === undefined ? {} : { structured: result.structured })
-    } : result.structured;
+    return result;
   }
 });
 globalThis.emit = value => nativeEmit(value, false);
@@ -138,6 +139,7 @@ function finish(value, error) {
   for (const { deferred } of pending.values()) deferred.dispose();
   pending.clear();
   body?.dispose();
+  jsonParse.dispose();
   vm.dispose();
   runtime.dispose();
   parentPort.close();

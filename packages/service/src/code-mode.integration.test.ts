@@ -215,7 +215,7 @@ it.each([true, false])(
 );
 
 it("bounds nested history and events even for results rejected by the guest bridge", async () => {
-  const text = "x".repeat(2 * 1024 * 1024);
+  const text = "x".repeat(32 * 1024 * 1024);
   const f = await setup(
     [evalStep('await tools.call("lookup", {});'), textStep("done")],
     [{ ...catalogTool("lookup"), execute: async () => okResult(text) }],
@@ -256,6 +256,7 @@ it.each([
     const directory = join(fixture.root, ".harness", fixture.conversation.id, "outputs");
     const view = textOf(result.content);
     expect(Buffer.byteLength(view)).toBeLessThan(20_000);
+    expect(view.startsWith(file.slice(0, 16 * 1024))).toBe(true);
     if (status === "error") expect(view).toContain("after emit");
     await expectWorkspaceSpill(directory, view, file);
   },

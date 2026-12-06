@@ -335,6 +335,77 @@ it("discovers raw names from a real stdio process, preserves JSON Schema and cre
   }
 });
 
+it("describes the advertised output schema without discarding actual MCP results", async () => {
+  const rawName = "echo/with spaces";
+  const outputSchema = {
+    type: "object",
+    properties: { count: { type: "number" } },
+    required: ["count"],
+  };
+  const fixture = await httpFixture({
+    catalog: () => ({
+      tools: [
+        {
+          name: rawName,
+          inputSchema: fixtureSchema,
+          outputSchema,
+          annotations: { readOnlyHint: true },
+        },
+      ],
+    }),
+  });
+  const runtime = new McpRuntime(
+    { servers: { local: { transport: { type: "http", url: fixture.url } } } },
+    new MemorySecretStore(),
+  );
+  try {
+    await runtime.initialize();
+    const items = await execute(
+      runtime,
+      rawName,
+      { value: "actual" },
+      "hybrid",
+      {},
+      { discover: true },
+    );
+    const described = items.find(
+      (item) => item.type === "tool_result" && item.callId === "describe",
+    );
+    expect(described).toMatchObject({ status: "ok", structured: { outputSchema } });
+    expect(nested(items)).toMatchObject({
+      status: "ok",
+      content: [{ type: "text", text: "actual" }],
+      structured: { value: "actual" },
+    });
+    const evaluated = items.find((item) => item.type === "tool_result" && item.callId === "call");
+    expect(
+      evaluated?.type === "tool_result" && JSON.parse(textOf(evaluated.content)),
+    ).toMatchObject({ value: "actual" });
+    const image = await execute(runtime, rawName, { value: "screenshot", mode: "image" });
+    expect(nested(image)).toMatchObject({
+      status: "ok",
+      content: [{ type: "text" }, { type: "image", mediaType: "image/png" }],
+    });
+    expect(nested(image)).not.toHaveProperty("structured");
+    const failed = await execute(runtime, rawName, { value: "remote error", mode: "error" });
+    expect(nested(failed)).toMatchObject({
+      status: "error",
+      content: [{ type: "text", text: "remote error" }],
+    });
+    expect(nested(await execute(runtime, rawName, { value: "forbidden" }))).toMatchObject({
+      status: "error",
+    });
+    expect(fixture.calls).toEqual([
+      { value: "actual" },
+      { value: "screenshot", mode: "image" },
+      { value: "remote error", mode: "error" },
+    ]);
+  } finally {
+    await runtime.close();
+    await fixture.close();
+  }
+});
+
 it("forwards cancellation and fails an uncertain disconnected operation without replay", async () => {
   for (const disconnect of [false, true]) {
     let entered!: () => void, cancelled!: () => void;

@@ -122,7 +122,6 @@ describe("QuickJS evaluator", () => {
     ["arguments", 'await tools.call("a", "x".repeat(1100000));'],
     ["names", 'await tools.call("x".repeat(1100000), {});'],
     ["total submissions", 'for (let i=0; i<129; i++) await tools.call("a", {});'],
-    ["aggregate transfer", 'for (let i=0; i<12; i++) await tools.call("a", "x".repeat(400000));'],
   ])("bounds %s and preserves partial output", async (_boundary, code) => {
     const result = await evaluate(`emit("before"); ${code}`);
     expect(result.status).toBe("error");
@@ -134,12 +133,36 @@ describe("QuickJS evaluator", () => {
       'await tools.call("huge", {});',
       {
         ...bridge,
-        call: async () => ({ ...okResult("small"), structured: "x".repeat(1100000) }),
+        call: async () => ({
+          ...okResult("small"),
+          structured: "x".repeat(CODE_LIMITS.responseBytes),
+        }),
       },
       new AbortController().signal,
     );
     expect(result.status).toBe("error");
-    expect(textOf(result.forModel)).toContain("data limit");
+    expect(textOf(result.forModel)).toContain("response data limit");
+  });
+  it("processes near-limit structured responses sequentially until the invocation budget is spent", async () => {
+    // Both representations individually fit, but their serialized combination would not.
+    // Leave room for eight requests and response envelopes; the ninth response cannot fit.
+    const text = "x".repeat(32 * 1024 * 1024 - 1024) + "終";
+    const output: ContentBlock[] = [];
+    const result = await new QuickJsEvaluator().evaluate(
+      `for (let i = 0; i < 9; i++) {
+        const value = await tools.call("large", {});
+        emit([value.length, value.slice(-1)]);
+      }`,
+      { call: async () => ({ ...okResult(text), structured: text }) },
+      new AbortController().signal,
+      async (blocks) => {
+        output.push(...blocks);
+      },
+    );
+    expect(textOf(result.forModel)).toContain("invocation data limit");
+    expect(output.map((block): unknown => block.type === "text" && JSON.parse(block.text))).toEqual(
+      Array.from({ length: 8 }, () => [text.length, "終"]),
+    );
   });
   it("exposes tool calls without guest discovery APIs", async () => {
     const result = await evaluate(

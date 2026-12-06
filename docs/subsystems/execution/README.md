@@ -304,26 +304,27 @@ authority. Escalation selects unconfined execution for one child operation only.
 Execution wrappers preserve each tool's direct/code exposure and output contract.
 Guest bridge callbacks remain private to the trusted setup closure.
 
-Limits are 32 MiB guest memory, 512 KiB guest stack, five seconds of cumulative
+Limits are 256 MiB guest memory, 512 KiB guest stack, five seconds of cumulative
 interpreter execution by default (including getters, serialization, jobs, and settlement),
-1 MiB per bridge transfer, 8 MiB cumulative bidirectional data,
+1 MiB per tool request, 32 MiB per tool response, 256 MiB cumulative bidirectional data,
 128 submissions, and 16 outstanding submissions. Search accepts 512 characters
 and 32 distinct terms, returning at most twelve contracts. Waiting on tools or
 human approvals consumes no interpreter CPU. Cancellation terminates the worker
 and closes its bridge before outer completion. Unsupported content blocks fail
 explicitly. `emitContent` also forwards validated images with a separate 2 MiB
-decoded aggregate budget. Image responses permit bounded base64 overhead beyond
-the normal bridge budget. Large selected text uses the same preview and spill
-policy as other tool output rather than failing at a separate eval display limit.
+decoded aggregate budget. Base64 image data counts toward the response and
+invocation budgets. Large selected text spills in full; the model sees the
+first 16 KiB (ending on a UTF-8 character boundary) even for a single JSON line.
 Pending microtasks execute in batches of at most 256 before yielding to host
 messages. This bounds each batch and avoids paying an event-loop scheduling
 delay for every microtask; all interpreter work still consumes the same CPU budget.
 
 Structured data passes through result middleware alongside presentation content.
 Middleware that redacts or restricts results must handle both representations.
-Read/glob tools provide structured line windows/path lists; the evaluator bridge
-bounds data delivered to guest code. Other tools work
-through content envelopes. Full results and refs stay in canonical history.
+Read/glob tools provide structured line windows/path lists; only the structured
+value crosses the evaluator bridge for a successful non-image structured result.
+Other successes use content envelopes; a tool error retains its original result.
+Full results and refs stay in canonical history.
 
 ## Output handling
 

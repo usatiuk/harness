@@ -5,7 +5,7 @@ import { boundView, executionOf } from "@harness/execution";
 
 const VIEW = { maxLines: 200, maxLineBytes: 1024, maxTotalBytes: 16 * 1024, mode: "head" as const };
 
-const openSpill: OpenOutputSpill = (ctx) => {
+const openSpill: OpenOutputSpill = (ctx, view) => {
   if (!ctx.service("execution")) return undefined;
   const writer = executionOf(ctx).outputStore(ctx.conversationId).open(`out_${randomUUID()}`);
   const write = (text: string) =>
@@ -24,7 +24,7 @@ const openSpill: OpenOutputSpill = (ctx) => {
     },
     close: () => writer.close(carry),
     project: (head) => [
-      { type: "text", text: boundView(head, VIEW) },
+      { type: "text", text: view === "prefix" ? head : boundView(head, VIEW) },
       {
         type: "text",
         text: `…[output truncated; full output preserved at ${writer.path} — read it with an available file tool]`,
@@ -40,7 +40,7 @@ export function outputBoundMiddleware(): ToolMiddleware {
     async wrap(call, ctx, next) {
       const result = await next(call);
       if (call.parentCallId || result.preserveModelView || !ctx.service("execution")) return result;
-      const output = new BoundedToolOutput(() => openSpill(ctx));
+      const output = new BoundedToolOutput(() => openSpill(ctx, "lines"));
       let content;
       try {
         await output.append(result.forModel);

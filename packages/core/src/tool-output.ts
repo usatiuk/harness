@@ -6,7 +6,10 @@ export interface OutputSpill {
   close(): Promise<void>;
   project(head: string): ContentBlock[];
 }
-export type OpenOutputSpill = (ctx: ToolContext) => OutputSpill | undefined;
+export type OpenOutputSpill = (
+  ctx: ToolContext,
+  view: "prefix" | "lines",
+) => OutputSpill | undefined;
 export const OUTPUT_SPILL_SERVICE = "outputSpill";
 const INLINE_BYTES = 16 * 1024;
 

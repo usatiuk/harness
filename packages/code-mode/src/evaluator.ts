@@ -15,11 +15,11 @@ import {
 
 /** Fixed foreground limits; approval/tool waiting is excluded from guest CPU time. */
 export const CODE_LIMITS = {
-  memoryBytes: 32 * 1024 * 1024,
+  memoryBytes: 256 * 1024 * 1024,
   stackBytes: 512 * 1024,
-  imageContentBytes: MAX_IMAGE_CONTENT_BYTES,
-  bridgeBytes: 1024 * 1024,
-  totalBridgeBytes: 8 * 1024 * 1024,
+  requestBytes: 1024 * 1024,
+  responseBytes: 32 * 1024 * 1024,
+  totalBridgeBytes: 256 * 1024 * 1024,
   calls: 128,
   outstanding: 16,
 } as const;
@@ -33,6 +33,26 @@ type WorkerMessage =
     }
   | { type: "emit"; content: ContentBlock[] }
   | { type: "done"; value?: string; error?: string };
+
+function encodeGuestResponse(result: ToolResult): string {
+  const images = imageContentsSchema.parse(
+    result.forModel.filter((block) => block.type === "image"),
+  );
+  // Failures expose the original result to catch handlers. A successful structured
+  // call without images does not expose (or pay for) a duplicate display copy.
+  if (result.status === "error") return JSON.stringify(["error", result]);
+  const payload =
+    result.structured !== undefined && !images.length
+      ? result.structured
+      : {
+          content: result.forModel,
+          status: result.status,
+          full: result.full,
+          annotations: result.annotations,
+          structured: result.structured,
+        };
+  return JSON.stringify(["ok", payload]);
+}
 
 /** A worker owns all guest handles; the host owns tool lifetimes and recorded invocation. */
 export class QuickJsEvaluator implements CodeEvaluator {
@@ -48,7 +68,9 @@ export class QuickJsEvaluator implements CodeEvaluator {
     const worker = new Worker(new URL("./worker.mjs", import.meta.url), {
       workerData: { code, limits: { ...CODE_LIMITS, cpuMs: this.cpuMs }, outputAck },
       execArgv: [],
-      resourceLimits: { maxOldGenerationSizeMb: 64, stackSizeMb: 4 },
+      // A near-limit mostly-ASCII response containing one wide character can alone
+      // require 64 MiB as a UTF-16 worker string, before copying it into QuickJS.
+      resourceLimits: { maxOldGenerationSizeMb: 256, stackSizeMb: 4 },
     });
     let writing: Promise<void> | undefined;
     let encodedImageBytes = 0;
@@ -111,7 +133,7 @@ export class QuickJsEvaluator implements CodeEvaluator {
       }
       const requestBytes = Buffer.byteLength(JSON.stringify(message));
       if (
-        requestBytes > CODE_LIMITS.bridgeBytes ||
+        requestBytes > CODE_LIMITS.requestBytes ||
         (bridgeBytes += requestBytes) > CODE_LIMITS.totalBridgeBytes
       ) {
         finish({ type: "done", error: "code request data limit exceeded" });
@@ -121,19 +143,16 @@ export class QuickJsEvaluator implements CodeEvaluator {
         try {
           signal.throwIfAborted();
           const result = await tools.call(message.name, message.args);
-          const images = imageContentsSchema.parse(
-            result.forModel.filter((block) => block.type === "image"),
-          );
-          const value = JSON.stringify(result);
+          const value = encodeGuestResponse(result);
           const bytes = Buffer.byteLength(value);
-          const imageBytes = images.reduce((total, image) => total + image.data.length, 0);
-          if (
-            bytes - imageBytes > CODE_LIMITS.bridgeBytes ||
-            bytes > CODE_LIMITS.bridgeBytes + CODE_LIMITS.imageContentBytes ||
-            bridgeBytes + bytes > CODE_LIMITS.totalBridgeBytes
-          ) {
-            throw new Error("code tool data limit exceeded");
-          }
+          if (bytes > CODE_LIMITS.responseBytes)
+            throw new Error(
+              `code tool response data limit exceeded (${bytes} > ${CODE_LIMITS.responseBytes} bytes)`,
+            );
+          if (bridgeBytes + bytes > CODE_LIMITS.totalBridgeBytes)
+            throw new Error(
+              `code invocation data limit exceeded (${bridgeBytes + bytes} > ${CODE_LIMITS.totalBridgeBytes} bytes)`,
+            );
           bridgeBytes += bytes;
           if (open) worker.postMessage({ id: message.id, value });
         } catch (error) {
