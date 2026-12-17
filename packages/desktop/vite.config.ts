@@ -6,6 +6,8 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { conditions: ["development", "browser", "module"] },
   clearScreen: false,
+  // Tauri's CSP only permits local font files, including small KaTeX faces.
+  build: { assetsInlineLimit: (path) => (path.endsWith(".woff2") ? false : undefined) },
   server: {
     port: 1420,
     strictPort: true,

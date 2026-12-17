@@ -2792,7 +2792,7 @@ export class Engine {
         { type: "text", text: instructions },
         {
           type: "text",
-          text: "Cite sources using Markdown links. Apply the latest AGENTS.md notice for each source and scope, including removals.",
+          text: "Cite sources using Markdown links. Use $...$ for inline math and $$ on separate lines for display math. Escape literal dollar signs as \\$ in prose. Apply the latest AGENTS.md notice for each source and scope, including removals.",
         },
       ],
     };

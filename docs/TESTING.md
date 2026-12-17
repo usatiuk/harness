@@ -1518,6 +1518,17 @@ this is corrected at the test boundary without changing production storage.
 
 ## Quiet labels and conversation presentation
 
+The RPC reconnect regression keeps the owner running after disconnect, advances
+root and child histories, then checks anchored pages and subsequent live items.
+The desktop session test reconnects mid-turn and checks the completed transcript.
+The shared store contract verifies independent branch heads in a single snapshot.
+
+Desktop browser cases exercise block and whole-message clipboard contents,
+copy during streaming, keyboard focus, clipboard rejection, math in tables,
+escaped prices, malformed formulas, local KaTeX fonts and narrow display overflow.
+Inspect light and dark screenshots when changing the Markdown styles. Browser
+tests do not establish native WebView clipboard permissions or font loading.
+
 Production-route browser cases cover long titles at the minimum sidebar width,
 flat Recents/project alignment, compact ghost actions, title/path removal, muted
 Markdown dividers, default 13px text and GUI size changes/reload persistence.

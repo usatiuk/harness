@@ -58,6 +58,8 @@ import { createSessionRouter, sessionBasename } from "./session-router.tsx";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
 import { editPresentation } from "@harness/client-features/edit-presentation";
 import type { Cell, State } from "@harness/client-features/transcript-reducer";
 import type { ClientApproval } from "@harness/approval/client";
@@ -1482,9 +1484,7 @@ export function createDesktopRouter(
         scrollShadows
         title={<ReasoningSummary label={label} text={cell.text} />}
       >
-        <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
-          {cell.text}
-        </Markdown>
+        <TranscriptMarkdown text={cell.text} />
       </Disclosure>
     );
   });
@@ -1537,13 +1537,11 @@ export function createDesktopRouter(
           aria-busy={cell.streaming}
         >
           <div className="message-content">
-            <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
-              {cell.text}
-            </Markdown>
+            <TranscriptMarkdown text={cell.text} />
           </div>
           {!cell.streaming && (
             <div className="message-actions">
-              <CopyMessage text={cell.text} />
+              <CopyText label="Copy message" read={() => cell.text} />
               <FeedbackControls session={session} itemId={cell.id} />
             </div>
           )}
@@ -1563,8 +1561,32 @@ export function createDesktopRouter(
       );
     return <div className="cell muted">{cell.text}</div>;
   });
+  function TranscriptMarkdown({ text }: { text: string }) {
+    return (
+      <Markdown
+        remarkPlugins={[remarkGfm, remarkMath]}
+        rehypePlugins={[[rehypeKatex, { trust: false, maxExpand: 1000, maxSize: 20 }]]}
+        components={markdownComponents}
+      >
+        {text}
+      </Markdown>
+    );
+  }
+
+  function CodeBlock({ children }: { children?: ReactNode }) {
+    const block = useRef<HTMLPreElement>(null);
+    return (
+      <div className="transcript-code">
+        <pre ref={block}>{children}</pre>
+        {/* mdast-util-to-hast adds one final newline to nonempty code blocks. */}
+        <CopyText label="Copy code" read={() => block.current!.textContent.replace(/\n$/u, "")} />
+      </div>
+    );
+  }
+
   const markdownComponents = {
     a: TranscriptLink,
+    pre: CodeBlock,
     table: ({ children }: { children?: ReactNode }) => (
       <div className="transcript-table-scroll">
         <table>{children}</table>
@@ -2068,33 +2090,30 @@ export function createDesktopRouter(
     );
   });
 
-  function CopyMessage({ text }: { text: string }) {
-    const [copied, setCopied] = useState(false);
-    const [error, setError] = useState<string>();
+  function CopyText({ label, read }: { label: string; read: () => string }) {
+    const [status, setStatus] = useState<"copied" | { error: string }>();
+    const copied = status === "copied";
     useEffect(() => {
       if (!copied) return;
-      const timer = setTimeout(() => setCopied(false), 750);
+      const timer = setTimeout(() => setStatus(undefined), 750);
       return () => clearTimeout(timer);
     }, [copied]);
     return (
       <>
         <IconButton
           icon={copied ? Check : Copy}
-          label={copied ? "Copied" : "Copy message"}
+          label={copied ? "Copied" : label}
           size="sm"
           onClick={() => {
-            void navigator.clipboard.writeText(text).then(
-              () => {
-                setCopied(true);
-                setError(undefined);
-              },
-              (cause: unknown) => setError(`Copy failed: ${errorMessage(cause)}`),
+            void navigator.clipboard.writeText(read()).then(
+              () => setStatus("copied"),
+              (cause: unknown) => setStatus({ error: `Copy failed: ${errorMessage(cause)}` }),
             );
           }}
         />
-        {error && (
+        {status && !copied && (
           <span className="error" role="alert">
-            {error}
+            {status.error}
           </span>
         )}
       </>

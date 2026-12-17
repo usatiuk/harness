@@ -195,10 +195,10 @@ test("running turns show Working before their first agent output", async ({ page
   await expect(pending).toHaveCount(0);
 });
 
-test("streaming messages stay busy without a terminal cursor square", async ({ page }) => {
+async function showAssistant(page: Page) {
   await page.goto(url + "?composer");
   await page.waitForFunction(() => window.composerFixture !== undefined);
-  const setMessage = async (text: string, streaming: boolean) => {
+  return async (text: string, streaming = false) => {
     await page.evaluate(
       ({ text, streaming }) =>
         window.composerFixture.setWork([
@@ -207,6 +207,103 @@ test("streaming messages stay busy without a terminal cursor square", async ({ p
       { text, streaming },
     );
   };
+}
+
+test("Markdown code blocks copy current code independently of surrounding prose", async ({
+  page,
+  context,
+}, testInfo) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.setViewportSize({ width: 720, height: 900 });
+  const setMessage = await showAssistant(page);
+  const start = "Use `$x$` here.\n\n```js\n  const x = ";
+  await setMessage(start, true);
+  const message = page.getByTestId("assistant-message");
+  const blocks = message.locator(".transcript-code");
+  const first = blocks.first().getByRole("button");
+  await expect(first).toHaveAccessibleName("Copy code");
+  const clipboard = () =>
+    page.evaluate(async () => (await navigator.clipboard.readText()).replaceAll("\r\n", "\n"));
+  await first.click();
+  await expect.poll(clipboard).toBe("  const x = ");
+  const literal = "'$x$" + "a".repeat(160) + "';  ";
+  const complete = start + literal + "\n\n```\n\n    second";
+  await setMessage(complete);
+  await expect(blocks).toHaveCount(2);
+  await expect(message.locator(".katex")).toHaveCount(0);
+  await first.focus();
+  await first.press("Enter");
+  await expect.poll(clipboard).toBe("  const x = " + literal + "\n");
+  await blocks.last().getByRole("button").click();
+  await expect.poll(clipboard).toBe("second");
+  await message.getByRole("button", { name: "Copy message" }).click();
+  await expect.poll(clipboard).toBe(complete);
+  const pre = blocks.first().locator("pre");
+  await pre.evaluate((el) => (el.scrollLeft = el.scrollWidth));
+  expect(await pre.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  await expect(first).toBeInViewport();
+  await message.screenshot({ path: testInfo.outputPath("code.png") });
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => {
+      throw new Error("Access denied");
+    };
+  });
+  await first.click();
+  await expect(blocks.first().getByRole("alert")).toContainText("Access denied");
+});
+
+test("Markdown math renders locally while preserving currency, code and incomplete input", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 720, height: 900 });
+  const setMessage = await showAssistant(page);
+  const message = page.getByTestId("assistant-message");
+  await setMessage("Proof: $x^", true);
+  await expect(message).toContainText("$x^");
+  await setMessage("Proof: $x^2$", true);
+  await expect(message.locator(".katex")).toBeVisible();
+  const markdown = [
+    "Price \\$5 for $x^2$ units.",
+    "Between \\$5 and \\$10. Escaped \\$x\\$. Literal `$x$`.",
+    "| Expression |\n| --- |\n| $\\frac{1}{2}$ |",
+    "$$\n" + "x+".repeat(80) + "y\n$$",
+    "```math\n\\sqrt{2}\n```",
+    "Invalid $\\frac{$ and untrusted $\\href{https://example.com}{go}$",
+  ].join("\n\n");
+  await setMessage(markdown);
+  await expect(
+    message.locator("p").filter({ hasText: "Price $5" }).locator(".katex"),
+  ).toBeVisible();
+  await expect(message).toContainText("Between $5 and $10. Escaped $x$. Literal $x$.");
+  await expect(message.locator("table .katex")).toBeVisible();
+  await expect(message.locator(".katex-display")).toHaveCount(2);
+  await expect(message.locator(".katex-error")).toContainText("\\frac{");
+  await expect(message.getByRole("link")).toHaveCount(0);
+  await expect(message.getByRole("button", { name: "Copy code" })).toHaveCount(0);
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  expect(
+    await page.evaluate(() =>
+      Array.from(document.fonts).some(
+        (font) => font.family.startsWith("KaTeX") && font.status === "loaded",
+      ),
+    ),
+  ).toBe(true);
+  expect(
+    await message
+      .locator(".katex-display")
+      .first()
+      .evaluate((el) => el.scrollWidth > el.clientWidth),
+  ).toBe(true);
+  expect(await message.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  for (const theme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await message.screenshot({ path: testInfo.outputPath(`math-${theme}.png`) });
+  }
+});
+
+test("streaming messages stay busy without a terminal cursor square", async ({ page }) => {
+  const setMessage = await showAssistant(page);
   await setMessage("Streaming response", true);
   const message = page.getByTestId("assistant-message").filter({ hasText: "Streaming response" });
   await expect(message).toHaveAttribute("aria-busy", "true");
@@ -5913,7 +6010,7 @@ test("transcript disclosure kinds can stay open together", async ({ page }) => {
         kind: "reasoning",
         id: "thought",
         turnId: "turn",
-        text: "Inspect the transcript",
+        text: "Inspect the transcript\n\n$x$\n\n```\nvalue\n```",
         streaming: false,
         startedAt: 0,
       },
@@ -5951,6 +6048,8 @@ test("transcript disclosure kinds can stay open together", async ({ page }) => {
   for (const [index, row] of rows.entries())
     await row.locator(":scope > summary").press(index % 2 ? "Enter" : "Space");
   for (const row of rows) await expect(row).toHaveAttribute("open");
+  await expect(page.locator(".reasoning .katex")).toBeVisible();
+  await expect(page.locator(".reasoning").getByRole("button", { name: "Copy code" })).toBeVisible();
   await expect(working).toHaveAttribute("aria-expanded", "true");
 });
 

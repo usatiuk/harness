@@ -1041,6 +1041,14 @@ touch), without shifting message text. Copy uses the message
 Markdown text through the browser clipboard API, shows success for 750ms and
 reports failures inline.
 
+Assistant Markdown and expanded reasoning share a renderer. Code blocks have
+their own Copy code control, available while streaming. It copies the block
+contents without fences, retaining indentation and intentional blank lines.
+Inline `$...$`, display `$$` delimiters on separate lines and `math` fences use
+KaTeX with locally bundled fonts. Escape literal dollar signs as `\$` in prose.
+Code spans and ordinary code fences remain literal. Copy message retains the
+original Markdown, including math delimiters.
+
 ### Provider and MCP setup
 
 Desktop Providers offers Add LiteLLM gateway: ID, label, gateway URL and optional

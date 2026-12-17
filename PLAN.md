@@ -1,5 +1,9 @@
 # Harness plan
 
+[Reconnect and desktop Markdown](docs/plans/cross-cutting/2026-12-17-reconnect-review-cache-and-markdown.md)
+covers current history on reattachment, per-block copy and local math rendering.
+GPT reviewer caching remains research only.
+
 [Tool and desktop friction](docs/plans/cross-cutting/2026-12-06-tool-and-desktop-friction.md)
 covers eval preview and bridge limits, advisory MCP result schemas, nested activity
 exits, transcript tables, and the compaction-relative desktop context ring.
