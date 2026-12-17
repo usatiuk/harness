@@ -40,13 +40,17 @@ Source development uses ordinary Node/npm (Node 26 in `.nvmrc`) and requires
 Rust 1.90 or newer for the native binding. The
 monorepo uses npm workspaces; cross-package
 imports resolve to TypeScript **source** in dev via the `development` export
-condition — no TypeScript compilation step is needed to run or test. The
-`npm ci` builds the native binding; `npm run desktop:dev` rebuilds it before
-launching Tauri, including when the generated addon has been deleted. Native
-builds publish a fresh file atomically rather than overwrite a loaded library.
-Development and tests run from the checkout.
-Stop source CLI/desktop processes before `npm ci` or `npm run native:build`:
-Windows locks loaded native modules. Installed apps use their own immutable copies.
+condition. No TypeScript compilation step is needed to run or test.
+`npm ci` builds the native binding. `npm run desktop:dev` rebuilds it before
+launching Tauri, restores a missing addon and leaves identical builds in place.
+Changed builds publish a fresh file atomically. Windows locks loaded modules,
+so stop source clients, servers and tests using the addon before replacing it.
+Installed apps use their own immutable copies.
+
+After a protocol version change, restart any running source server and the
+clients that connect to it. A server left running from an earlier checkout
+can reject initialization even when the desktop has rebuilt successfully.
+
 Use the same Node major version for dependency installation and development.
 After switching Node versions, run `npm rebuild better-sqlite3` to rebuild its
 version-specific native binary before starting the source server.
