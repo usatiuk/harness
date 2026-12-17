@@ -633,6 +633,19 @@ export class HarnessService implements ConversationRunner {
     return this.#engine.conversationTreeState(rootId);
   }
 
+  attachmentMembers(rootId: ConversationId) {
+    const members = this.conversationTreeState(rootId);
+    const records = this.#store.snapshotConversations(
+      members.map(({ conversation }) => conversation.id),
+    );
+    return members.map((member) => {
+      const { id, config } = member.conversation;
+      const record = records.get(id);
+      if (!record) throw new Error(`Missing conversation ${id} during attachment`);
+      return { ...member, conversation: { ...record, config } };
+    });
+  }
+
   isSessionBusy(rootId: ConversationId): boolean {
     return this.#engine.isSessionBusy(rootId);
   }

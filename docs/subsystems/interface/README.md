@@ -412,8 +412,10 @@ clients. `@harness/client` coordinates initialization, attachment, bounded
 history, and presentation-domain conversion. `@harness/service` owns dispatch
 and shared root-scope lifetime through HarnessRpcHost.
 
-Attachment returns a bounded snapshot, then ordered semantic notifications;
-history is fetched independently through anchored byte-bounded pages. Plugins use
+Attachment returns a bounded snapshot, then ordered semantic notifications.
+Each live member combines its committed conversation record with the runtime's
+active configuration. The root reuses that same member projection. History
+is fetched independently through anchored byte-bounded pages. Plugins use
 ordinary namespaced requests/notifications and optional bounded snapshots. The
 TUI receives no service, runtime, process, activity-manager, sandbox, or raw
 plugin-state object. Desktop uses the same contract over Tauri channels and

@@ -166,7 +166,11 @@ export function storeContract(name: string, makeStore: () => Store): void {
       expect((await store.listItemAncestors(edited.id, 1))[0]).toEqual(edited);
       expect((await store.listItemAncestors(edited.parent, 1))[0]).toEqual(first);
       await store.setHead(source.id, first.id);
-      await store.appendItem(message(source.id, turn.id, "source branch"));
+      const branch = await store.appendItem(message(source.id, turn.id, "source branch"));
+      const snapshot = store.snapshotConversations([source.id, fork.id]);
+      expect(snapshot.get(source.id)?.head).toBe(branch.id);
+      expect(snapshot.get(fork.id)?.head).toBe(edited.id);
+      expect(snapshot.has(nested.id)).toBe(false);
       expect(await store.listActiveItems(fork.id)).toEqual([first, edited]);
       expect(await store.getItem(selected.id)).toEqual(selected);
       expect((await store.summarizeModelUsage(fork.id)).usage.inputTokens).toBe(0);

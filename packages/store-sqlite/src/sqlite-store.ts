@@ -379,6 +379,15 @@ export class SqliteStore implements Store {
     return row ? rowToRecord(row) : undefined;
   }
 
+  snapshotConversations(ids: readonly ConversationId[]): Map<ConversationId, ConversationRecord> {
+    const rows = this.#db
+      .prepare<[string], Database["conversations"]>(
+        "SELECT * FROM conversations WHERE id IN (SELECT value FROM json_each(?))",
+      )
+      .all(JSON.stringify(ids));
+    return new Map(rows.map(rowToRecord).map((record) => [record.id, record]));
+  }
+
   async deleteConversationIfEmpty(id: ConversationId, owner?: ChildOwnership): Promise<void> {
     this.#db
       .transaction(() => {

@@ -19,6 +19,69 @@ import { SubagentsDefinition } from "@harness/subagents";
 import { activitiesPlugin } from "@harness/activities";
 import { DesktopSession } from "./session.ts";
 
+function connectDesktop(host: HarnessRpcHost) {
+  const connections = createInProcessMessageConnectionPair();
+  const server = new HarnessRpcSession({
+    connection: connections.right,
+    host,
+    server: { name: "test", version: "1" },
+  });
+  registerFeatureServer(server);
+  server.start();
+  return { server, desktop: new DesktopSession(connections.left) };
+}
+
+it("reconnects mid-turn with the latest user message and finishes the same transcript", async () => {
+  const provider = new GateProvider("finished");
+  const store = new InMemoryStore();
+  const service = new HarnessService({
+    codeEvaluator: unusedCodeEvaluator,
+    store,
+    home: "/nonexistent-harness-home",
+    defaults: { model: { provider: "fake", model: "fake-1" } },
+    plugins: [{ id: "fake", providers: () => [provider] }],
+  });
+  const host = new HarnessRpcHost(service);
+  let connection = connectDesktop(host);
+  try {
+    await connection.desktop.start();
+    const { id } = await connection.desktop.domain.createConversation();
+    const turn = await store.createTurn(id);
+    await store.appendItem({
+      conversationId: id,
+      turnId: turn.id,
+      type: "message",
+      role: "assistant",
+      content: [{ type: "text", text: "previous reply" }],
+    });
+    await store.updateTurn(turn.id, "completed");
+    await connection.desktop.load(id);
+    await connection.desktop.deliver(id, "continue", "send");
+    await provider.started;
+    connection.desktop.client.closeConnection();
+    await connection.server.shutdown(false);
+
+    connection = connectDesktop(host);
+    await connection.desktop.start();
+    const view = await connection.desktop.load(id);
+    expect(view.state.turn.status).toBe("running");
+    expect(view.state.cells).toContainEqual(
+      expect.objectContaining({ kind: "user", text: "continue" }),
+    );
+    provider.release();
+    await service.whenIdle(id);
+    await vi.waitFor(() => expect(view.state.turn.status).toBe("completed"));
+    expect(
+      view.state.cells.filter((cell) => cell.kind === "assistant").map((cell) => cell.text),
+    ).toEqual(["previous reply", "finished"]);
+  } finally {
+    provider.release();
+    connection.desktop.client.closeConnection();
+    await connection.server.shutdown();
+    await host.shutdown();
+  }
+});
+
 it("shares an earlier history load across callers and permits retry after failure", async () => {
   const store = new InMemoryStore(counterIdGenerator(), fixedClock());
   const service = new HarnessService({
@@ -27,17 +90,9 @@ it("shares an earlier history load across callers and permits retry after failur
     home: "/nonexistent-harness-home",
     plugins: [{ id: "fake", providers: () => [new FakeProvider([])] }],
   });
-  const connections = createInProcessMessageConnectionPair();
   const host = new HarnessRpcHost(service);
-  const server = new HarnessRpcSession({
-    connection: connections.right,
-    host,
-    server: { name: "test", version: "1" },
-  });
-  const desktop = new DesktopSession(connections.left);
+  const { desktop, server } = connectDesktop(host);
   let release: (() => void) | undefined;
-  registerFeatureServer(server);
-  server.start();
   try {
     await desktop.start();
     const conversation = await desktop.client.create({

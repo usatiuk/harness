@@ -242,6 +242,15 @@ export class InMemoryStore implements Store {
     return this.#conversations.get(id);
   }
 
+  snapshotConversations(ids: readonly ConversationId[]): Map<ConversationId, ConversationRecord> {
+    const records = new Map<ConversationId, ConversationRecord>();
+    for (const id of ids) {
+      const record = this.#conversations.get(id);
+      if (record) records.set(id, record);
+    }
+    return records;
+  }
+
   async deleteConversationIfEmpty(id: ConversationId, owner?: ChildOwnership): Promise<void> {
     const conversation = this.#conversations.get(id);
     if (

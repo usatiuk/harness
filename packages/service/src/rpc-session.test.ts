@@ -68,8 +68,14 @@ const createHarness = (
       ...plugins,
     ],
   });
-  const connections = createInProcessMessageConnectionPair();
   const host = new HarnessRpcHost(service);
+  const { session, client } = createObserver(host, onError);
+  fixtures.push({ host, session });
+  return { store, service, host, session, client };
+};
+
+function createObserver(host: HarnessRpcHost, onError?: (error: unknown, method?: string) => void) {
+  const connections = createInProcessMessageConnectionPair();
   const session = new HarnessRpcSession({
     connection: connections.right,
     host,
@@ -81,9 +87,8 @@ const createHarness = (
     client: { name: "test", version: "1" },
   });
   session.start();
-  fixtures.push({ host, session });
-  return { store, service, host, session, client };
-};
+  return { session, client };
+}
 
 const createConversation = (client: HarnessClient) =>
   client.create({
@@ -1188,6 +1193,60 @@ describe("HarnessRpcSession", () => {
     expect(service.conversationTreeState(conversation.id as ConversationId)).toHaveLength(1);
     await host.shutdown();
     expect(service.conversationTreeState(conversation.id as ConversationId)).toHaveLength(0);
+  });
+
+  it("reattaches at current root and child heads and continues live without replay", async () => {
+    const { client, service, store, session, host } = createHarness([
+      textStep("existing history"),
+      textStep("root reply"),
+      textStep("child reply"),
+      textStep("live reply"),
+    ]);
+    await client.start();
+    const root = (await createConversation(client)).id as ConversationId;
+    await client.attach(root);
+    await client.deliver(root, "first", "send");
+    await service.whenIdle(root);
+    await expect(client.close(root)).resolves.toEqual({ status: "closed" });
+    const seed = (await store.getConversation(root))!.head!;
+    await client.attach(root);
+    const child = await service.createConversation({ parentId: root, initialHead: seed });
+    client.closeConnection();
+    await session.shutdown(false);
+    for (const id of [root, child.id]) {
+      await service.send(id, "continue");
+      await service.whenIdle(id);
+    }
+
+    const next = createObserver(host);
+    try {
+      await next.client.start();
+      const appended: string[] = [];
+      next.client.subscribe((event) => {
+        if (event.type === "conversation" && event.event.type === "item.appended")
+          appended.push(event.event.item.id);
+      });
+      const attachment = await next.client.attach(root);
+      for (const id of [root, child.id]) {
+        const head = attachment.members.find((m) => m.conversation.id === id)!.conversation.head!;
+        expect(head).toBe((await store.getConversation(id))!.head);
+        if (id === root) expect(attachment.root.head).toBe(head);
+        const page = await next.client.history({ conversationId: id, anchor: head });
+        expect(page.entries[0]).toMatchObject({
+          kind: "item",
+          item: { content: [{ text: id === root ? "root reply" : "child reply" }] },
+        });
+      }
+      const before = (await store.listActiveItems(root)).length;
+      await next.client.deliver(root, "one more", "send");
+      await service.whenIdle(root);
+      await next.client.get(root);
+      expect(appended).toEqual(
+        (await store.listActiveItems(root)).slice(before).map((item) => item.id),
+      );
+    } finally {
+      await next.session.shutdown();
+    }
   });
 
   it("walks every bounded history and conversation-list page", async () => {

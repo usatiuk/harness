@@ -507,34 +507,31 @@ export class HarnessRpcSession {
     if (this.#service.rootConversationOf(conversationId) !== rootId) {
       throw new Error("conversation tree changed during attachment");
     }
-    const [root, usage] = await Promise.all([
-      this.#service.getConversation(rootId),
-      this.#service.usageSummary(rootId),
-    ]);
+    const usage = await this.#service.usageSummary(rootId);
     if (signal.aborted || this.#shutdown !== undefined || this.host.isClosing(rootId)) {
       throw new Error("attachment cancelled");
     }
-    if (root === undefined) throw new Error(`unknown conversation: ${rootId}`);
 
     // No await from the authoritative snapshot through admission to the live set.
-    const members = this.#service.conversationTreeState(rootId);
+    const members = this.#service.attachmentMembers(rootId);
     for (const conversation of history) {
       if (conversation && !members.some((member) => member.conversation.id === conversation.id))
         members.push({ conversation, status: "idle", turnId: null, pendingInput: [] });
     }
-    const liveRoot = members.find((member) => member.conversation.id === rootId);
-    if (!liveRoot) throw new Error("attachment omitted its root runtime");
+    const projected = members.map((member) => ({
+      conversation: projectConversation(member.conversation),
+      live: {
+        conversationId: member.conversation.id,
+        status: member.status,
+        turnId: member.turnId,
+        pendingInput: member.pendingInput,
+      },
+    }));
+    const root = projected.find((member) => member.conversation.id === rootId);
+    if (!root) throw new Error("attachment omitted its root runtime");
     const result: AttachResult = {
-      root: projectConversation({ ...root, config: liveRoot.conversation.config }),
-      members: members.map((member) => ({
-        conversation: projectConversation(member.conversation),
-        live: {
-          conversationId: member.conversation.id,
-          status: member.status,
-          turnId: member.turnId,
-          pendingInput: member.pendingInput,
-        },
-      })),
+      root: root.conversation,
+      members: projected,
       usage: projectUsageSummary(usage),
       plugins: Object.fromEntries(
         [...this.#snapshots].map(([pluginId, read]) => [pluginId, read(rootId)]),

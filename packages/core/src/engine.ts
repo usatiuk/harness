@@ -157,7 +157,8 @@ function capacityWithNotices(
 export type DeactivationResult = { status: "busy" } | { status: "deactivated" };
 
 export interface ConversationTreeMemberState {
-  conversation: Conversation;
+  // The runtime owns the active configuration. Durable history belongs to the store.
+  conversation: Pick<Conversation, "id" | "config" | "workspaceRoot">;
   status: "idle" | "running";
   turnId: TurnId | null;
   pendingInput: PendingInput[];

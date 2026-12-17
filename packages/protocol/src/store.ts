@@ -91,6 +91,8 @@ export interface Store {
     workspaceRoot: string,
   ): Promise<ConversationRecord>;
   getConversation(id: ConversationId): Promise<ConversationRecord | undefined>;
+  /** Read committed records without yielding between attachment snapshot and live subscription. */
+  snapshotConversations(ids: readonly ConversationId[]): Map<ConversationId, ConversationRecord>;
   /**
    * Drops an empty root draft. Rolling back a newly created child instead requires
    * its original ownership; its scoped mark and matching parent index go with it.

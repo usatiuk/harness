@@ -12,6 +12,12 @@ server through the JSON-RPC boundary.
 The kernel does not import providers, workspace tools, sandboxes, approval,
 activities, agents, or subagents. Those capabilities enter through plugins.
 
+During attachment the service reads the loaded tree's committed records in
+one synchronous store snapshot. The runtime supplies the effective configuration,
+turn and pending input. The history anchor always comes from persistence, even
+after a rewind or crash repair. No await separates that snapshot from admission
+to live notifications.
+
 ## Responsibilities
 
 - Define canonical conversation, item, model, tool, store, event, delivery,
