@@ -491,7 +491,8 @@ preprocessing/pipe regression. The skipped upgrade is tracked in
 
 Source CLI, Tauri development, Vitest and `npm run check` use ordinary Node/npm.
 Use `.nvmrc` and run `npm ci` so native dependencies share the selected Node ABI.
-Stop source processes before reinstalling/rebuilding loaded native modules on Windows.
+Windows locks loaded native modules. Unchanged source builds skip replacement.
+Stop processes using a module before replacing it with a changed build.
 Source CLI and Tauri use `.harness-dev/source` unless `HARNESS_HOME` is set;
 packaged development uses a separate home and immutable payloads.
 Installed apps and deployed remote servers use the shared downloaded runtime. Native
@@ -1700,12 +1701,14 @@ pending; its older strict schema cannot yet accept `sessionIdHeader`.
 
 `connections/src/native-build.test.ts` runs the real build script in a temporary
 checkout fixture, substituting the Cargo/target edges. It checks recovery of a
-missing addon, fresh-file publication using a retained hard link, preservation of
-the prior addon when copying fails, and temporary-file cleanup. On macOS, the real
+missing addon, unchanged file identity on identical builds, fresh-file
+publication using a retained hard link, preservation of the prior addon on
+failure, and temporary-file cleanup. On Windows, the real build succeeded
+with an identical addon loaded by the parent Node process. On macOS, the real
 `npm run desktop:dev --workspace @harness/desktop -- --help` path restored the
 missing addon without starting the desktop or a server. Loading `@harness/native` under
-Node 26.9.0 and checking its code signature both succeeded. This is startup
-preparation evidence, not a visible app walkthrough or Windows loaded-file test.
+Node 26.9.0 and checking its code signature both succeeded. These checks cover
+startup preparation only.
 
 Full validation for this correction used the user's Node 26.9.0 outside the
 sandbox with `TMPDIR=/private/tmp npm run check -- --maxWorkers=2`. Typechecking,

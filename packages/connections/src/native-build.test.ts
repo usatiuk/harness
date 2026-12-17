@@ -1,7 +1,17 @@
 import { expect, it } from "vitest";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { copyFile, link, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  link,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,6 +48,8 @@ it("restores a missing addon and publishes rebuilds without overwriting the old 
     expect(await readFile(addon, "utf8")).toBe("first build");
     const retained = join(root, "retained.node");
     await link(addon, retained);
+    await build();
+    expect((await stat(addon)).ino).toBe((await stat(retained)).ino);
     await writeFile(compiled, "second build");
     await build();
     expect(await readFile(addon, "utf8")).toBe("second build");

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { copyFile, rename, rm } from "node:fs/promises";
+import { copyFile, readFile, rename, rm } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath, URL } from "node:url";
 import { join } from "node:path";
@@ -26,11 +26,19 @@ execFileSync(
   ],
   { cwd: root, stdio: "inherit", windowsHide: true },
 );
-// A fresh inode avoids macOS retaining the overwritten library's code-signing pages.
-const temporary = join(root, "packages/native", `harness-native-${randomUUID()}.node`);
-try {
-  await copyFile(join(root, "native/target", target.rust, "debug", target.library), temporary);
-  await rename(temporary, join(root, "packages/native/harness-native.node"));
-} finally {
-  await rm(temporary, { force: true });
+const addon = join(root, "packages/native/harness-native.node");
+const compiled = join(root, "native/target", target.rust, "debug", target.library);
+const installed = await readFile(addon).catch((error) => {
+  if (error.code !== "ENOENT") throw error;
+});
+// Windows locks loaded addons. Leave unchanged builds in place.
+if (!installed || !installed.equals(await readFile(compiled))) {
+  // A fresh inode avoids macOS retaining the overwritten library's code-signing pages.
+  const temporary = join(root, "packages/native", `harness-native-${randomUUID()}.node`);
+  try {
+    await copyFile(compiled, temporary);
+    await rename(temporary, addon);
+  } finally {
+    await rm(temporary, { force: true });
+  }
 }
