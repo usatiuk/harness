@@ -71,7 +71,7 @@ it("keeps previews ephemeral and finalized phases, reasoning and search hints du
       yield { type: "message", content: [{ type: "text", text: "other phase" }], phase: "other" };
       yield {
         type: "completed",
-        usage: { inputTokens: 10, outputTokens: 5, cachedReadTokens: 0 },
+        usage: { inputTokens: 20000, outputTokens: 5, cachedReadTokens: 5000 },
         costIncomplete: true,
         inputTokensAreContext: false,
         providerUsage: { searches: 1 },
@@ -108,7 +108,6 @@ it("keeps previews ephemeral and finalized phases, reasoning and search hints du
       model: "fake-1",
       purpose: "agent",
       usage: { inputTokens: 100, outputTokens: 7, cachedReadTokens: 0 },
-      providerUsage: { input_tokens_details: { cached_tokens: 0 } },
       cost: 0,
     });
     await store.updateTurn(prior.id, "completed");
@@ -153,6 +152,14 @@ it("keeps previews ephemeral and finalized phases, reasoning and search hints du
     expect(JSON.stringify(items)).not.toContain("OPAQUE");
     expect(JSON.stringify(items)).not.toContain("temporary");
     const hints = items.filter((item) => item.type === "provider_output");
+    const warning = hints.find((hint) => hint.cacheWarning);
+    expect(warning?.cacheWarning).toMatchObject({
+      model: "fake-1",
+      usage: { inputTokens: 20000, cachedReadTokens: 5000 },
+    });
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: "item.appended", item: warning }),
+    );
     expect(await store.getProviderPayloads(hints.map((item) => item.id))).toEqual([]);
     const rows = await store.listModelUsage(conversation.id);
     expect(rows.at(-1)).toMatchObject({
@@ -173,13 +180,18 @@ it("keeps previews ephemeral and finalized phases, reasoning and search hints du
     if (!latest || !("summary" in latest)) throw new Error("Missing usage event");
     expect(latest.summary).toMatchObject({
       costIncomplete: true,
-      usage: { inputTokens: 110 },
+      usage: { inputTokens: 20100 },
       contextMeasurements: [{ provider: "fake", model: "fake-1", inputTokens: 100 }],
       agentContext: {
         usage: null,
-        lastRequest: { usage: { inputTokens: 10, outputTokens: 5 }, cachedReadTokens: null },
+        lastRequest: { usage: { inputTokens: 20000, outputTokens: 5 }, cachedReadTokens: 5000 },
       },
-      cacheRead: { inputTokens: 100, cachedReadTokens: 0, reportedRequests: 1, totalRequests: 2 },
+      cacheRead: {
+        inputTokens: 20000,
+        cachedReadTokens: 5000,
+        reportedRequests: 1,
+        totalRequests: 2,
+      },
     });
     expect(requests).toHaveLength(1);
     await session.shutdown();

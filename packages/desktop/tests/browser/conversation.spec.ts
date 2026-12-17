@@ -209,6 +209,81 @@ async function showAssistant(page: Page) {
   };
 }
 
+test("review stats appear on hover and focus alongside agent work", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 820, height: 720 });
+  await page.goto(url + "?composer");
+  await page.waitForFunction(() => window.composerFixture !== undefined);
+  await page.evaluate(() => {
+    window.composerFixture.setWork([
+      { kind: "assistant", id: "answer", turnId: "previous", text: "Done", streaming: false },
+      {
+        kind: "provider_output",
+        turnId: "previous",
+        id: "notice",
+        text: "⚠ Low cache hit rate · 25%",
+        cacheWarning: {
+          model: "agent-model",
+          usage: { inputTokens: 20000, cachedReadTokens: 5000, outputTokens: 111 },
+        },
+      },
+      {
+        kind: "tool",
+        turnId: "turn",
+        callId: "parent",
+        name: "eval",
+        args: { code: "await read_file()" },
+        startedAt: Date.now(),
+        status: "ok",
+        output: "done",
+      },
+      {
+        kind: "tool",
+        turnId: "turn",
+        callId: "read",
+        parentCallId: "parent",
+        name: "read_file",
+        args: { path: "docs/README.md" },
+        startedAt: Date.now(),
+        status: "ok",
+        output: "contents",
+        approval: {
+          decision: "allow",
+          responder: "auto",
+          model: { provider: "fixture", model: "reviewer" },
+          reviewUsage: {
+            inputTokens: 20000,
+            outputTokens: 13,
+            cachedReadTokens: 8000,
+            cacheWriteTokens: { 1800: 12000 },
+          },
+        },
+      },
+    ]);
+  });
+  const stats = page
+    .getByTestId("tool-call")
+    .filter({ hasText: "read_file" })
+    .getByText(/Auto-approved/);
+  await expect(stats).toContainText("40%");
+  await stats.hover();
+  const tip = page.getByRole("tooltip");
+  await expect(tip).toContainText("reviewer");
+  for (const value of [8000, 12000])
+    await expect(tip).toContainText(await page.evaluate((n) => n.toLocaleString(), value));
+  await page.screenshot({ path: testInfo.outputPath("cache-stats.png") });
+  await page.keyboard.press("Escape");
+  await expect(tip).toHaveCount(0);
+  await stats.focus();
+  await expect(tip).toContainText("13 output");
+  await page.keyboard.press("Escape");
+  const agent = page.getByText(/Agent.*25% hit rate/);
+  await agent.hover();
+  await expect(tip).toContainText("agent-model");
+  await expect(tip).toContainText("111 output");
+
+  await expect(page.getByTestId("assistant-message")).not.toHaveClass(/assistant-intermediate/);
+});
+
 test("Markdown code blocks copy current code independently of surrounding prose", async ({
   page,
   context,

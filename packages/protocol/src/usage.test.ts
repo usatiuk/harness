@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { usageSchema, type ModelPricing, type Usage } from "./model.ts";
-import { addUsage, costOf, zeroUsage } from "./usage.ts";
+import type { ModelPricing, Usage } from "./model.ts";
+import { addUsage, costOf, usageSchema, zeroUsage } from "./usage.ts";
 
 describe("addUsage", () => {
   it("sums pointwise and starts from zero", () => {

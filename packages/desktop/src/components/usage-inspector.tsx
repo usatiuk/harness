@@ -1,15 +1,69 @@
-import type { ModelInfo } from "@harness/protocol";
+import { lowCacheHitRate, type ModelInfo } from "@harness/protocol";
 import type { State } from "@harness/client-features/transcript-reducer";
-import { Button, PopoverControl } from "../ui.tsx";
+import type { ApprovalAnnotation } from "@harness/approval/client";
+import { TriangleAlert } from "lucide-react";
+import { Button, ControlTooltip, PopoverControl } from "../ui.tsx";
 
 const unavailable = "Unavailable";
 const tokens = (count: number | null | undefined) => count?.toLocaleString() ?? unavailable;
 const reuse = (cached: number | null | undefined, input: number | undefined) =>
   cached != null && input
-    ? `${((100 * cached) / input).toLocaleString(undefined, { maximumFractionDigits: 1 })}%`
+    ? `${((100 * cached) / input).toLocaleString(undefined, { maximumFractionDigits: 1, roundingMode: "trunc" })}%`
     : unavailable;
 const cachedInput = (cached: number | null | undefined, input: number | undefined) =>
   cached == null ? "Not reported" : `${tokens(cached)}${input ? ` (${reuse(cached, input)})` : ""}`;
+
+export function RequestStats({
+  label,
+  title,
+  model,
+  usage,
+}: {
+  label: string;
+  title: string;
+  model: string | undefined;
+  usage: ApprovalAnnotation["reviewUsage"];
+}) {
+  if (!usage) return <span className="tool-status muted">{label}</span>;
+  const { inputTokens, outputTokens, cachedReadTokens, cacheWriteTokens } = usage;
+  const warning = lowCacheHitRate(inputTokens, cachedReadTokens);
+  return (
+    <ControlTooltip
+      label={
+        <>
+          <strong>
+            {title}
+            {model && ` · ${model}`}
+          </strong>
+          <br />
+          {tokens(inputTokens)} input · {tokens(outputTokens)} output
+          <br />
+          Cached input: {cachedInput(cachedReadTokens, inputTokens)}
+          {cacheWriteTokens && (
+            <>
+              <br />
+              Cache writes: {tokens(Object.values(cacheWriteTokens).reduce((a, b) => a + b, 0))}
+            </>
+          )}
+        </>
+      }
+    >
+      <span
+        tabIndex={0}
+        className={`tool-status request-stats ${warning ? "cache-warning" : "muted"}`}
+      >
+        {label}
+        {warning && (
+          <>
+            <TriangleAlert size={13} aria-hidden />
+            {warning} hit rate
+          </>
+        )}
+      </span>
+    </ControlTooltip>
+  );
+}
+
 const time = (createdAt: number) =>
   new Date(createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 const recordedCost = (cost: number | null | undefined, incomplete: boolean) =>

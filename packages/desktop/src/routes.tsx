@@ -94,7 +94,7 @@ import {
 } from "./ui.tsx";
 import { useComposerPreferences } from "./appearance.ts";
 import { composerKey } from "./preferences.ts";
-import { ContextUsage, LastTurnStats } from "./components/usage-inspector.tsx";
+import { ContextUsage, LastTurnStats, RequestStats } from "./components/usage-inspector.tsx";
 import { ConversationCanvas } from "./components/conversation-canvas.tsx";
 import {
   FolderOpen,
@@ -1070,6 +1070,14 @@ export function createDesktopRouter(
             )}
             <strong>{boundary ? `eval ${boundary}` : cell.name}</strong>
             <span className="tool-argument-preview">{argumentPreview(cell, boundary)}</span>
+            {boundary !== "begin" && cell.approval?.responder === "auto" && (
+              <RequestStats
+                label={cell.approval.decision === "allow" ? "Auto-approved" : "Auto-denied"}
+                title="Initial review"
+                model={cell.approval.model?.model}
+                usage={cell.approval.reviewUsage}
+              />
+            )}
             {cell.approvalProgress?.status === "reviewing" && (
               <span className="tool-status muted">awaiting approval</span>
             )}
@@ -1130,7 +1138,7 @@ export function createDesktopRouter(
             {cell.images && <ImagePreviews images={cell.images} />}
           </>
         )}
-        {cell.approval && (
+        {cell.approval && cell.approval.responder !== "auto" && (
           <p className="muted">
             {cell.approval.decision === "allow" ? "Allowed" : "Denied"} by {cell.approval.responder}
           </p>
@@ -1499,6 +1507,12 @@ export function createDesktopRouter(
     readOnly?: boolean;
   }) {
     if (cell.kind === "tool") return <ToolCall cell={cell} />;
+    if (cell.kind === "provider_output" && cell.cacheWarning)
+      return (
+        <div className="cell">
+          <RequestStats label="Agent" title="Agent request" {...cell.cacheWarning} />
+        </div>
+      );
     if (cell.kind === "reasoning") return <Reasoning cell={cell} />;
     if (cell.kind === "plugin_message")
       return (
@@ -2276,8 +2290,10 @@ export function createDesktopRouter(
     const followedByOutput = nextRow?.kind === "cell" && nextRow.cell.kind === "assistant";
     const lastByTurn = useMemo(() => {
       const last = new Map<string, Cell>();
-      for (const cell of view.state.cells)
+      for (const cell of view.state.cells) {
+        if (cell.kind === "provider_output" && cell.cacheWarning) continue;
         if ("turnId" in cell && cell.turnId) last.set(cell.turnId, cell);
+      }
       return last;
     }, [view.state.cells]);
     const renderRow = useCallback(

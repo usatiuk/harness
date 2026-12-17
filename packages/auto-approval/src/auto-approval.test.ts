@@ -55,6 +55,7 @@ const result = (answer: string): ModelInvocationResult => ({
   content: text(answer),
   outputItems: [],
   usage: { inputTokens: 1, outputTokens: 1, cachedReadTokens: 0 },
+  cacheReadReported: false,
   modelConfig: { provider: "fake", model: "main" },
 });
 

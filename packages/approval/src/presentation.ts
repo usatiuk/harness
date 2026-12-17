@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { usageSchema } from "@harness/protocol";
 import type {
   HarnessEvent,
   InteractionRequest,
@@ -45,19 +46,22 @@ export interface ApprovalRequest extends InteractionRequest {
 
 export type ApprovalResponder = "auto" | "human" | "policy";
 
+const reviewUsageSchema = usageSchema.extend({
+  cachedReadTokens: usageSchema.shape.cachedReadTokens.nullable(),
+});
+
 export interface ApprovalResponse {
   decision: "allow" | "deny";
   responder?: Exclude<ApprovalResponder, "policy">;
   reason?: string;
   model?: ModelConfig;
+  /** First review request, before any file inspection. */
+  reviewUsage?: z.infer<typeof reviewUsageSchema>;
 }
 
-export interface ApprovalAnnotation {
-  decision: "allow" | "deny";
+export interface ApprovalAnnotation extends Omit<ApprovalResponse, "responder"> {
   responder: ApprovalResponder;
   relationship?: Relationship;
-  reason?: string;
-  model?: ModelConfig;
 }
 
 export interface ApprovalDecidedEvent {
@@ -78,19 +82,15 @@ export const approvalResponseSchema = z.object({
   decision: z.enum(["allow", "deny"]),
   responder: z.enum(["auto", "human"]).optional(),
   reason: z.string().optional(),
+  reviewUsage: reviewUsageSchema.optional(),
   model: z
     .object({ provider: z.string(), model: z.string(), preset: z.string().optional() })
     .optional(),
 });
 
-const approvalAnnotationSchema = z.object({
-  decision: z.enum(["allow", "deny"]),
+const approvalAnnotationSchema = approvalResponseSchema.extend({
   responder: z.enum(["auto", "human", "policy"]),
   relationship: z.enum(["in-workspace", "out-of-workspace", "unknown"]).optional(),
-  reason: z.string().optional(),
-  model: z
-    .object({ provider: z.string(), model: z.string(), preset: z.string().optional() })
-    .optional(),
 });
 
 export const isApprovalRequest = (request: unknown): request is ApprovalRequest => {
@@ -117,6 +117,7 @@ export const approvalAnnotationOf = (
   return {
     decision: parsed.data.decision,
     responder: parsed.data.responder,
+    ...(parsed.data.reviewUsage && { reviewUsage: parsed.data.reviewUsage }),
     ...(parsed.data.relationship ? { relationship: parsed.data.relationship } : {}),
     ...(parsed.data.reason ? { reason: parsed.data.reason } : {}),
     ...(parsed.data.model

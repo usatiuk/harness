@@ -35,6 +35,13 @@ const messageShape = {
   content: z.array(wireContentBlockSchema),
 };
 
+export const wireUsageSchema = z.strictObject({
+  inputTokens: nonnegativeInteger,
+  outputTokens: nonnegativeInteger,
+  cachedReadTokens: nonnegativeInteger,
+  cacheWriteTokens: z.record(z.string(), nonnegativeInteger).nullable(),
+});
+
 export const wireItemSchema = z.discriminatedUnion("type", [
   z.discriminatedUnion("role", [
     z.strictObject({
@@ -65,6 +72,10 @@ export const wireItemSchema = z.discriminatedUnion("type", [
     ...itemBaseShape,
     type: z.literal("provider_output"),
     content: z.array(wireContentBlockSchema),
+    cacheWarning: z
+      .strictObject({ model: z.string(), usage: wireUsageSchema })
+      .nullable()
+      .default(null),
   }),
   z.strictObject({
     ...itemBaseShape,
@@ -182,13 +193,6 @@ export const wireModelInfoSchema = z.strictObject({
     .nullable(),
 });
 export type WireModelInfo = z.infer<typeof wireModelInfoSchema>;
-
-export const wireUsageSchema = z.strictObject({
-  inputTokens: nonnegativeInteger,
-  outputTokens: nonnegativeInteger,
-  cachedReadTokens: nonnegativeInteger,
-  cacheWriteTokens: z.record(z.string(), nonnegativeInteger).nullable(),
-});
 
 export const wireUsageSummarySchema = z.strictObject({
   usage: wireUsageSchema,

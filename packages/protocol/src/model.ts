@@ -162,15 +162,6 @@ export interface Usage {
   cacheWriteTokens?: Record<CacheTtlSeconds, number>;
 }
 
-// Validates the structural shape; the exact-optional `Usage` is cast at the parse site.
-const tokens = z.number().int().nonnegative();
-export const usageSchema = z.object({
-  inputTokens: tokens,
-  outputTokens: tokens,
-  cachedReadTokens: tokens,
-  cacheWriteTokens: z.record(z.coerce.number().int().positive(), tokens).optional(),
-});
-
 /**
  * Opaque per-item provider fidelity (encrypted reasoning, thought signatures, …).
  * Reused only when its item is selected AND provider/model/type/version all match;
@@ -294,6 +285,8 @@ export interface ModelInvocationResult {
   outputItems: ModelOutputItem[];
   /** `null` when a compatible backend completed without reporting token accounting. */
   usage: Usage | null;
+  /** Distinguish an explicit cache miss from an omitted provider counter. */
+  cacheReadReported: boolean;
   modelConfig: ModelConfig;
 }
 

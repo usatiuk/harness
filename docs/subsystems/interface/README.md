@@ -912,6 +912,16 @@ Cache share in the totals uses only the inputs of requests with known cache-read
 counts and shows reporting coverage. Historic normalized zero counts without
 matching provider telemetry cannot be distinguished from an omitted count.
 
+Completed tools, including nested eval calls, show their own auto-approval
+verdict in the summary. Hover or focus the verdict to see the reviewer
+model, input, output, cached input
+and any recorded cache writes for the initial review request. A warning
+appears when the request exceeds 16,000 input tokens and fewer than 80%
+were cache reads. Missing cache counts do not trigger warnings.
+Agent requests use the same rule and stats tooltip. Each warning stays in
+Working as a display-only `provider_output` item with the model and token
+counts for that request, excluded from model history.
+
 Only one conversation is visible. There is no IDE, side-by-side view, tray, or
 parallel TUI presentation. External HTTP(S) transcript links open through the
 scoped OS opener instead of navigating the application WebView.

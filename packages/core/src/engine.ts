@@ -12,6 +12,8 @@ import {
   WINDOW_STATUS_KEY,
   conversationOf,
   costOf,
+  lowCacheHitRate,
+  reportedCacheReads,
   errorResult,
   formatError,
   findModel,
@@ -1558,7 +1560,7 @@ export class Engine {
         { stream: AsyncIterable<ModelStreamEvent>; readonly attempts: number } | undefined;
       const recordUsage = async (): Promise<void> => {
         const usage = completed?.usage ?? null;
-        await this.store.recordModelUsage({
+        const row = await this.store.recordModelUsage({
           conversationId: conversation.id,
           turnId,
           contextBuildId: build.id,
@@ -1576,6 +1578,17 @@ export class Engine {
             : {}),
           ...(completed?.costIncomplete ? { costIncomplete: true } : {}),
         });
+        const rate = usage && lowCacheHitRate(usage.inputTokens, reportedCacheReads(row));
+        if (usage && rate)
+          await this.#appendBatch([
+            {
+              conversationId: conversation.id,
+              turnId,
+              type: "provider_output",
+              cacheWarning: { model: row.model, usage },
+              content: [{ type: "text", text: `⚠ Low cache hit rate · ${rate}` }],
+            },
+          ]);
         await this.#publishUsage(conversation.id);
       };
       try {
@@ -2497,6 +2510,7 @@ export class Engine {
         content: outputItems.flatMap((item) => (item.type === "message" ? item.content : [])),
         outputItems,
         usage: completed.usage,
+        cacheReadReported: reportedCacheReads(completed) !== null,
         modelConfig,
       };
     };

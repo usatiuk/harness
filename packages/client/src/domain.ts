@@ -148,8 +148,19 @@ export const decodeItem = (item: WireItem): Item => {
         ...(item.phase === null ? {} : { phase: item.phase.value }),
       };
     case "reasoning":
-    case "provider_output":
       return { ...base, type: item.type, content: item.content };
+    case "provider_output":
+      return {
+        ...base,
+        type: item.type,
+        content: item.content,
+        ...(item.cacheWarning && {
+          cacheWarning: {
+            model: item.cacheWarning.model,
+            usage: decodeUsage(item.cacheWarning.usage),
+          },
+        }),
+      };
     case "compaction":
       return {
         ...base,

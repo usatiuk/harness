@@ -7,7 +7,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "protocolVersion": { "type": "number", "const": 24 },
+        "protocolVersion": { "type": "number", "const": 25 },
         "client": {
           "type": "object",
           "properties": {
@@ -37,7 +37,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "protocolVersion": { "type": "number", "const": 24 },
+        "protocolVersion": { "type": "number", "const": 25 },
         "server": {
           "type": "object",
           "properties": {
@@ -2000,6 +2000,29 @@
                 {
                   "type": "object",
                   "properties": {
+                    "compactionCapacity": {
+                      "default": null,
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "estimatedTokens": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "thresholdTokens": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": ["estimatedTokens", "thresholdTokens"],
+                          "additionalProperties": false
+                        },
+                        { "type": "null" }
+                      ]
+                    },
                     "provider": { "type": "string", "minLength": 1 },
                     "model": { "type": "string", "minLength": 1 },
                     "turnId": { "type": "string", "minLength": 1 },
@@ -2120,7 +2143,15 @@
                       ]
                     }
                   },
-                  "required": ["provider", "model", "turnId", "usage", "createdAt", "lastRequest"],
+                  "required": [
+                    "compactionCapacity",
+                    "provider",
+                    "model",
+                    "turnId",
+                    "usage",
+                    "createdAt",
+                    "lastRequest"
+                  ],
                   "additionalProperties": false
                 },
                 { "type": "null" }
@@ -2675,6 +2706,29 @@
                         {
                           "type": "object",
                           "properties": {
+                            "compactionCapacity": {
+                              "default": null,
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "estimatedTokens": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "thresholdTokens": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    }
+                                  },
+                                  "required": ["estimatedTokens", "thresholdTokens"],
+                                  "additionalProperties": false
+                                },
+                                { "type": "null" }
+                              ]
+                            },
                             "provider": { "type": "string", "minLength": 1 },
                             "model": { "type": "string", "minLength": 1 },
                             "turnId": { "type": "string", "minLength": 1 },
@@ -2812,6 +2866,7 @@
                             }
                           },
                           "required": [
+                            "compactionCapacity",
                             "provider",
                             "model",
                             "turnId",
@@ -3454,6 +3509,61 @@
                                 }
                               ]
                             }
+                          },
+                          "cacheWarning": {
+                            "default": null,
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "model": { "type": "string" },
+                                  "usage": {
+                                    "type": "object",
+                                    "properties": {
+                                      "inputTokens": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "outputTokens": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "cachedReadTokens": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "cacheWriteTokens": {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "propertyNames": { "type": "string" },
+                                            "additionalProperties": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            }
+                                          },
+                                          { "type": "null" }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "inputTokens",
+                                      "outputTokens",
+                                      "cachedReadTokens",
+                                      "cacheWriteTokens"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": ["model", "usage"],
+                                "additionalProperties": false
+                              },
+                              { "type": "null" }
+                            ]
                           }
                         },
                         "required": [
@@ -3464,7 +3574,8 @@
                           "parent",
                           "createdAt",
                           "type",
-                          "content"
+                          "content",
+                          "cacheWarning"
                         ],
                         "additionalProperties": false
                       },
@@ -3981,6 +4092,29 @@
             {
               "type": "object",
               "properties": {
+                "compactionCapacity": {
+                  "default": null,
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "estimatedTokens": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "thresholdTokens": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": ["estimatedTokens", "thresholdTokens"],
+                      "additionalProperties": false
+                    },
+                    { "type": "null" }
+                  ]
+                },
                 "provider": { "type": "string", "minLength": 1 },
                 "model": { "type": "string", "minLength": 1 },
                 "turnId": { "type": "string", "minLength": 1 },
@@ -4101,7 +4235,15 @@
                   ]
                 }
               },
-              "required": ["provider", "model", "turnId", "usage", "createdAt", "lastRequest"],
+              "required": [
+                "compactionCapacity",
+                "provider",
+                "model",
+                "turnId",
+                "usage",
+                "createdAt",
+                "lastRequest"
+              ],
               "additionalProperties": false
             },
             { "type": "null" }
@@ -4824,6 +4966,61 @@
                               }
                             ]
                           }
+                        },
+                        "cacheWarning": {
+                          "default": null,
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "model": { "type": "string" },
+                                "usage": {
+                                  "type": "object",
+                                  "properties": {
+                                    "inputTokens": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "outputTokens": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "cachedReadTokens": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "cacheWriteTokens": {
+                                      "anyOf": [
+                                        {
+                                          "type": "object",
+                                          "propertyNames": { "type": "string" },
+                                          "additionalProperties": {
+                                            "type": "integer",
+                                            "minimum": 0,
+                                            "maximum": 9007199254740991
+                                          }
+                                        },
+                                        { "type": "null" }
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "inputTokens",
+                                    "outputTokens",
+                                    "cachedReadTokens",
+                                    "cacheWriteTokens"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": ["model", "usage"],
+                              "additionalProperties": false
+                            },
+                            { "type": "null" }
+                          ]
                         }
                       },
                       "required": [
@@ -5500,6 +5697,29 @@
                         {
                           "type": "object",
                           "properties": {
+                            "compactionCapacity": {
+                              "default": null,
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "estimatedTokens": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "thresholdTokens": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    }
+                                  },
+                                  "required": ["estimatedTokens", "thresholdTokens"],
+                                  "additionalProperties": false
+                                },
+                                { "type": "null" }
+                              ]
+                            },
                             "provider": { "type": "string", "minLength": 1 },
                             "model": { "type": "string", "minLength": 1 },
                             "turnId": { "type": "string", "minLength": 1 },

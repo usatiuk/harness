@@ -96,7 +96,7 @@ function controlClassName(
   return `control control-${variant} control-${size} ${variant === "tinted" || variant === "danger" ? "control-tinted" : ""} ${className}`;
 }
 
-function IconControl({ label, children }: { label: string; children: ReactNode }) {
+export function ControlTooltip({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
     <Tooltip.Root>
       <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
@@ -122,7 +122,7 @@ export function IconLink({
   size?: ButtonProps["size"];
 }) {
   return (
-    <IconControl label={label}>
+    <ControlTooltip label={label}>
       <Link
         {...props}
         aria-label={label}
@@ -130,7 +130,7 @@ export function IconLink({
       >
         <Icon component={icon} />
       </Link>
-    </IconControl>
+    </ControlTooltip>
   );
 }
 
@@ -182,7 +182,7 @@ export function IconButton({
   loading?: boolean;
 }) {
   return (
-    <IconControl label={label}>
+    <ControlTooltip label={label}>
       <Button
         variant="ghost"
         {...props}
@@ -191,7 +191,7 @@ export function IconButton({
       >
         <Icon component={icon} />
       </Button>
-    </IconControl>
+    </ControlTooltip>
   );
 }
 export function Input({ className = "", ...props }: ComponentProps<"input">) {

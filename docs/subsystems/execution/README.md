@@ -279,10 +279,12 @@ execution-backend API is introduced. No ordinary dispatcher or other tools are
 available to the reviewer.
 
 Calls and results continue in an in-memory item array, preserving native provider
-payloads. A verdict with outstanding calls is never accepted. Review invocations
-skip persisted context builds; existing approval annotations and parent-turn
-usage remain saved. The short denial reason can include information derived from
-inspection. Other model calls keep existing context retention.
+payloads. A verdict with outstanding calls is never accepted. The tool result's
+approval annotation includes available token counts for the first review
+request. Inspection follow-ups can reuse that request's prefix, so their
+cache reads are excluded from this diagnostic. Every invocation still records
+its own context build and parent-turn usage. The short denial reason can
+include information derived from inspection.
 
 `plugins.auto-approval.timeoutSeconds` defaults to 120 and is editable in desktop
 settings. One signal covers the complete review, including model calls and read
@@ -397,3 +399,5 @@ returning a selection. Nested history and live item events retain a bounded text
 view and the tool's original full-output reference, or a blob of the complete
 text when an oversized result has no such reference. This projection never
 replaces the guest's input. Nested history records are not replayed as model input.
+When guest code explicitly returns a full result, its annotations can include
+the initial review's token counts alongside the approval decision.

@@ -1519,6 +1519,14 @@ this is corrected at the test boundary without changing production storage.
 
 ## Quiet labels and conversation presentation
 
+Auto-approval integration tests check first-request usage across file inspection,
+including explicit zero and omitted cache counts. The desktop browser test
+checks the tooltip on a nested eval call and an agent warning using hover
+and keyboard focus. Engine tests check both warning thresholds, persistence
+and exclusion from later requests. The native output integration test checks
+that a live warning matches the history returned over RPC and the saved item
+after SQLite reopens.
+
 The RPC reconnect regression keeps the owner running after disconnect, advances
 root and child histories, then checks anchored pages and subsequent live items.
 The desktop session test reconnects mid-turn and checks the completed transcript.

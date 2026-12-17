@@ -585,6 +585,36 @@ describe("Engine — turn cycle", () => {
     ]);
   });
 
+  it("keeps a low cache warning in work history and out of later requests", async () => {
+    const requests = [
+      [20000, 8000],
+      [20000, 16000],
+      [16000, 1000],
+      [20000, 0],
+    ] as const;
+    const provider = new RecordingProvider(
+      requests.map(([inputTokens, cachedReadTokens]) => [
+        { type: "message", content: [{ type: "text", text: "done" }] },
+        {
+          type: "completed",
+          usage: { inputTokens, outputTokens: 1, cachedReadTokens },
+        },
+      ]),
+    );
+    const { store, engine } = setup([], { providers: () => [provider] });
+    const { id } = await store.createConversation(newConversationInput(CONFIG));
+    for (let i = 0; i < requests.length; i++) {
+      await engine.deliver(id, userInput("go"));
+      await engine.whenIdle(id);
+    }
+    const warnings = (await store.listActiveItems(id)).filter(
+      (item) => item.type === "provider_output",
+    );
+    expect(warnings.map((item) => textOf(item.content))).toEqual([expect.stringContaining("40%")]);
+    expect(provider.requests).toHaveLength(requests.length);
+    expect(JSON.stringify(provider.requests)).not.toContain("40%");
+  });
+
   it("persists display-only search hints without replay or extra model steps across reload, switching and compaction", async () => {
     const provider = Object.assign(
       new RecordingProvider([

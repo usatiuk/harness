@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { cacheWarningSchema, type CacheWarning } from "./usage.ts";
 import type { ConversationId, ItemId, TurnId } from "./ids.ts";
 import { contentBlockSchema, type ContentBlock } from "./content.ts";
 import { outputRefSchema, type ToolStatus, type OutputRef } from "./tools.ts";
@@ -37,7 +38,7 @@ export type Item =
     } & ({ role: "user"; source?: DeliverySource } | { role: "system" }))
   | (ItemBase & { type: "reasoning"; content: ContentBlock[] })
   // Durable display hint only; omitted from every model request and summary.
-  | (ItemBase & { type: "provider_output"; content: ContentBlock[] })
+  | (ItemBase & { type: "provider_output"; content: ContentBlock[]; cacheWarning?: CacheWarning })
   | (ItemBase & {
       type: "tool_call";
       callId: string;
@@ -129,6 +130,7 @@ export const itemSchema = z.discriminatedUnion("type", [
     ...baseShape,
     type: z.literal("provider_output"),
     content: z.array(contentBlockSchema),
+    cacheWarning: cacheWarningSchema.optional(),
   }),
   z.object({
     ...baseShape,

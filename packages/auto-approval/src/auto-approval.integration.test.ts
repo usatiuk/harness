@@ -107,7 +107,8 @@ const makeService = (
           };
           yield {
             type: "completed",
-            usage: { inputTokens: 0, outputTokens: 0, cachedReadTokens: 0 },
+            usage: { inputTokens: 21000, outputTokens: 12, cachedReadTokens: 0 },
+            providerUsage: { input_tokens_details: { cached_tokens: 0 } },
           };
         }
         return;
@@ -230,13 +231,19 @@ describe("auto approval integration", () => {
     "lets inspected file contents change the final $decision verdict",
     async ({ script, decision }) => {
       const root = await mkdtemp(join(tmpdir(), "auto-review-script-"));
+      const initial = {
+        inputTokens: 20000,
+        cachedReadTokens: 8000,
+        outputTokens: 16,
+        cacheWriteTokens: { 1800: 12000 },
+      };
       await writeFile(join(root, "script.sh"), script);
       const fixture = makeFileReviewService(root, async function* (request) {
         const inspected = request.items.find(
           ({ item }) => item.type === "tool_result" && item.callId === "inspect-script",
         );
         if (!inspected) {
-          yield* toolStep("inspect-script", "read_file", { path: "script.sh" });
+          yield* toolStep("inspect-script", "read_file", { path: "script.sh" }, initial);
         } else {
           const content =
             inspected.item.type === "tool_result" ? textOf(inspected.item.content) : "";
@@ -262,7 +269,7 @@ describe("auto approval integration", () => {
         );
         expect(
           result?.type === "tool_result" && approvalAnnotationOf(result.annotations),
-        ).toMatchObject({ decision, responder: "auto" });
+        ).toMatchObject({ decision, responder: "auto", reviewUsage: initial });
         expect(fixture.executed).toHaveBeenCalledTimes(decision === "allow" ? 1 : 0);
         expect(fixture.reviewRequests).toHaveLength(2);
       } finally {
@@ -330,7 +337,11 @@ describe("auto approval integration", () => {
       const result = items.find((item) => item.type === "tool_result");
       expect(
         result?.type === "tool_result" && approvalAnnotationOf(result.annotations),
-      ).toMatchObject({ decision: "allow", responder: "auto" });
+      ).toMatchObject({
+        decision: "allow",
+        responder: "auto",
+        reviewUsage: { cachedReadTokens: null },
+      });
       expect(JSON.stringify(items)).not.toContain("inspection-only-");
       expect(await fixture.service.listConversations()).toHaveLength(1);
       expect(fixture.payloads).not.toHaveBeenCalled();
@@ -499,7 +510,11 @@ describe("auto approval integration", () => {
     );
     expect(
       durable?.type === "tool_result" && approvalAnnotationOf(durable.annotations),
-    ).toMatchObject({ decision: "allow", responder: "auto" });
+    ).toMatchObject({
+      decision: "allow",
+      responder: "auto",
+      reviewUsage: { inputTokens: 21000, cachedReadTokens: 0 },
+    });
     expect(await service.usage(conversation.id)).toHaveLength(3);
   });
 

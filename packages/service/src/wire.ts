@@ -104,6 +104,10 @@ export const projectConversation = (conversation: Conversation): WireConversatio
 
 export const projectItem = (canonical: Item): WireItem => {
   const item = withoutHistoryGroup(canonical);
+  if (item.type === "provider_output" && item.cacheWarning) {
+    const { model, usage } = item.cacheWarning;
+    return wireItemSchema.parse({ ...item, cacheWarning: { model, usage: projectUsage(usage) } });
+  }
   return wireItemSchema.parse(
     item.type === "tool_result"
       ? {

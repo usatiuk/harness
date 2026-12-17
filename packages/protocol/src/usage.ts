@@ -4,6 +4,17 @@ import type { Turn } from "./conversation.ts";
 import type { JsonValue } from "./rpc.ts";
 import { z } from "zod";
 
+const tokens = z.number().int().nonnegative();
+export const usageSchema = z.object({
+  inputTokens: tokens,
+  outputTokens: tokens,
+  cachedReadTokens: tokens,
+  cacheWriteTokens: z.record(z.coerce.number().int().positive(), tokens).optional(),
+});
+
+export const cacheWarningSchema = z.object({ model: z.string(), usage: usageSchema });
+export type CacheWarning = { model: string; usage: Usage };
+
 export const compactionCapacitySchema = z.strictObject({
   estimatedTokens: z.number().int().nonnegative(),
   thresholdTokens: z.number().int().nonnegative(),
@@ -88,7 +99,9 @@ function usageObject(value: JsonValue | undefined) {
 }
 
 /** Normalization uses zero for both a reported miss and a missing cache count. */
-function reportedCacheReads(row: ModelUsage): number | null {
+export function reportedCacheReads(
+  row: Pick<ModelUsage, "usage" | "providerUsage">,
+): number | null {
   if (!row.usage) return null;
   const raw = usageObject(row.providerUsage);
   const explicit = [
@@ -98,6 +111,11 @@ function reportedCacheReads(row: ModelUsage): number | null {
     raw?.total_cached_tokens,
   ].some((count) => typeof count === "number" && Number.isInteger(count) && count >= 0);
   return explicit || row.usage.cachedReadTokens > 0 ? row.usage.cachedReadTokens : null;
+}
+
+export function lowCacheHitRate(input: number, cached: number | null): string | undefined {
+  if (input <= 16_000 || cached === null || cached >= input * 0.8) return;
+  return `${Math.floor((1000 * cached) / input) / 10}%`;
 }
 
 /** Fold the same persisted request rows for live updates and reattachment. */

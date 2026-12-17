@@ -86,11 +86,9 @@ export function createToolApproval(reader: ConfigReader) {
     }
     const responder = answer.responder ?? "human";
     const approval: ApprovalAnnotation = {
-      decision: answer.decision,
+      ...answer,
       responder,
       ...facts,
-      ...(answer.reason ? { reason: answer.reason } : {}),
-      ...(answer.model ? { model: answer.model } : {}),
     };
     ctx.setResultAnnotation("approval", approval);
     ctx.emit({

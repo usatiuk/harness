@@ -55,6 +55,26 @@ remains an independent question.
 
 ## Milestones
 
+### Cache visibility follow-up
+
+Keep the reviewer prompt unchanged. Diagnose the first request of each review
+independently of follow-up file inspections. Reuse the existing approval
+annotation and put agent warnings in display-only work history.
+
+- [x] Preserve the reported cache count or its absence with the initial review
+      token counts. Verify persisted decisions, missing counters and inspections.
+- [x] Use one warning rule for both surfaces. Require more than 16,000 input
+      tokens and reported cache reads below 80%. Verify hover and keyboard
+      access, threshold boundaries and persistence across requests.
+- [x] Inspect rendered output, review the diff and run full checks.
+      Nested review, eval and assistant layout browser checks passed. The full check
+      passed with 2,220 tests and 82 skips on Windows with two workers.
+      The first preview bypassed RPC validation. Protocol 25 carries warning
+      usage through live and history RPCs. The SQLite integration test now
+      verifies both paths. All 35 preview items passed serialization and decoding.
+
+### Reconnect, Markdown and cache research
+
 - [x] Reproduce the stale anchor with seeded history and a warm owner. Verify
       root and child history, subsequent live items and a desktop session
       reconnecting during an active turn through in-process RPC.

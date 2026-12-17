@@ -1118,7 +1118,8 @@ main {
   overflow: hidden;
 }
 .tool > summary strong {
-  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .tool-argument-preview {
   flex: 1;
@@ -1131,6 +1132,16 @@ main {
 .tool-status {
   flex-shrink: 0;
   margin-left: auto;
+}
+.request-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  cursor: help;
+}
+.cache-warning {
+  color: var(--warning-ink);
 }
 .tool h3 {
   margin: 6px 0 2px;

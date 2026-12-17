@@ -307,6 +307,7 @@ function autoApprovalMiddleware(
       const timeoutMs = Math.ceil(config.timeoutSeconds * 1_000);
       const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(timeoutMs)]);
       let decision: ParsedDecision;
+      let reviewUsage: ApprovalResponse["reviewUsage"];
       try {
         const items = reviewerWindow(await ctx.active({ includeCompacted: true }));
         const structuredPreviews = new Map<string, string>();
@@ -341,7 +342,7 @@ function autoApprovalMiddleware(
               },
             ]
           : [];
-        for (;;) {
+        for (let round = 0; ; round++) {
           signal.throwIfAborted();
           const result = await ctx.models.invoke(
             {
@@ -355,6 +356,12 @@ function autoApprovalMiddleware(
               signal,
             },
           );
+          // Later file inspections can reuse this review's own prompt, masking a cold start.
+          if (round === 0 && result.usage)
+            reviewUsage = {
+              ...result.usage,
+              cachedReadTokens: result.cacheReadReported ? result.usage.cachedReadTokens : null,
+            };
           signal.throwIfAborted();
           const calls = result.outputItems.filter((output) => output.type === "tool_call");
           if (!calls.length) {
@@ -424,15 +431,12 @@ function autoApprovalMiddleware(
         };
       }
 
-      const response: ApprovalResponse =
-        decision.decision === "allow"
-          ? { decision: "allow", responder: "auto", model }
-          : {
-              decision: "deny",
-              responder: "auto",
-              reason: decision.reason,
-              model,
-            };
+      const response: ApprovalResponse = {
+        ...decision,
+        responder: "auto",
+        model,
+        ...(reviewUsage && { reviewUsage }),
+      };
       return response;
     },
   };

@@ -5,6 +5,7 @@ import {
   zeroUsage,
   type ImageContent,
   type ContentBlock,
+  type CacheWarning,
   type PendingInput,
   type HarnessEvent,
   type Item,
@@ -75,7 +76,7 @@ export type Cell =
       };
     }
   | { kind: "compaction"; id: string; text: string }
-  | { kind: "provider_output"; id: string; turnId: string; text: string }
+  | { kind: "provider_output"; id: string; turnId: string; text: string; cacheWarning?: CacheWarning }
   // Plugin-injected context (e.g. an AGENTS.md), shown as a distinct transcript line.
   | { kind: "context"; id: string; text: string }
   // A failed turn's error message. Immutable, so it migrates straight to scrollback.
@@ -343,7 +344,13 @@ function reduceItem(state: State, item: Item, receivedAt?: number): State {
         ...state,
         cells: [
           ...state.cells,
-          { kind: item.type, id: item.id, turnId: item.turnId, text: textOf(item.content) },
+          {
+            kind: item.type,
+            id: item.id,
+            turnId: item.turnId,
+            text: textOf(item.content),
+            ...(item.cacheWarning && { cacheWarning: item.cacheWarning }),
+          },
         ],
       };
       break;
