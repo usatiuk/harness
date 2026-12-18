@@ -1,5 +1,9 @@
 # Harness plan
 
+[Core and plugin boundaries](docs/plans/cross-cutting/2026-12-18-core-plugin-boundaries.md)
+tracks how plugins control notice inheritance, service preparation, output
+handling and feedback storage while core manages ordering and lifetime.
+
 [Reconnect and desktop Markdown](docs/plans/cross-cutting/2026-12-17-reconnect-review-cache-and-markdown.md)
 covers current history on reattachment, per-block copy and local math rendering.
 Desktop cache diagnostics show the first auto-review request on each completed

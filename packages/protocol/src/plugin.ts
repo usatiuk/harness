@@ -13,7 +13,7 @@ import type { Conversation } from "./conversation.ts";
 import type { ConversationId, TurnId } from "./ids.ts";
 import type { DeliveryInput } from "./delivery.ts";
 import type { Item } from "./items.ts";
-import type { HarnessEvent } from "./events.ts";
+import type { HarnessEvent, PluginEvent } from "./events.ts";
 import type { CompactionStrategy } from "./policies.ts";
 import type { RequestMiddleware } from "./requests.ts";
 import type { ProviderTypeContributions } from "./provider-instance.ts";
@@ -42,6 +42,12 @@ export interface ServiceProvider {
   readonly scope?: "workspace";
   readonly key: string;
   for(conversation: Conversation): unknown;
+  /** Opt into warming the service on open and before publishing a workspace replacement. */
+  prepare?(
+    service: unknown,
+    signal: AbortSignal,
+    emit: (event: PluginEvent) => void,
+  ): void | Promise<void>;
   /** Runs after an input is persisted, before agent work resumes. */
   onInput?(service: unknown, context: ConversationInputContext): void | Promise<void>;
   /** Prompt cancellation of service-owned work; dispose still owns drainage. */
@@ -62,6 +68,8 @@ export interface Observer {
 
 export interface PluginPolicies {
   compaction?: CompactionStrategy;
+  /** Replaces default truncation at this plugin's position in the middleware chain. */
+  output?: ToolMiddleware;
 }
 
 /** Per-conversation context supplied when a plugin resolves its turn-local tool roster. */
@@ -75,7 +83,8 @@ export interface ToolContributionContext {
  */
 export type PluginContextItem =
   // Supplying data couples the notice to its namespaced plugin_data record for branch selection.
-  | { type: "context"; key: string; content: ContentBlock[]; data?: JsonValue }
+  // Set inherit to false for agent-local facts. Their paired data follows the same scope.
+  | { type: "context"; key: string; content: ContentBlock[]; data?: JsonValue; inherit?: boolean }
   | { type: "plugin_data"; data: JsonValue };
 
 export interface ConversationContext {

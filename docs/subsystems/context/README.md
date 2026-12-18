@@ -63,6 +63,13 @@ request, not embedded in its system message. Superseded parent notices stay in
 the shared history but do not reach the child or suppress its first runtime
 notices. Applicable `AGENTS.md` guidance still follows the inherited dialogue.
 
+Notices inherit by default. A contributor sets `inherit: false` to exclude a
+notice and its grouped hidden state from a new agent's opening. Ordinary forks
+retain both. SQLite supplies the old per-key defaults for pre-flag records.
+The flag stays out of model input and client transcripts. The agents plugin
+hashes the rendered guidance so a changed instruction template refreshes on
+rediscovery even when the file is unchanged.
+
 Titles, approval reviews, and compaction use the same model interface. Their inline messages belong to the recorded invocation. SQLite stores canonical agent items by reference and auxiliary input by value.
 
 Safe provider-owned request options are copied onto the request and recorded

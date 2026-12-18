@@ -1,6 +1,7 @@
 import type {
   ByteRange,
   PluginEvent,
+  ServiceProvider,
   ToolCall,
   ToolContext,
   ToolContributionContext,
@@ -97,7 +98,7 @@ export interface ExecutionContext {
   /**
    * Optional: callers pass a scoped event-emit channel, letting a substrate that provisions lazily
    * (docker) stream build progress before/outside a turn. `executionOf` rebinds it on every access
-   * with the live tool context's emit; `Engine.prepare` binds it once at startup with the engine's
+   * with the live tool context's emit; the service provider binds it at startup with the engine's
    * plugin-emit seam. The local substrate doesn't implement it. Must stay cheap and idempotent.
    * May return existing backend initialization for prepare to await. Tool rebinding is synchronous;
    * the backend must observe that promise's rejection and expose failure through its IO/disposal.
@@ -106,6 +107,17 @@ export interface ExecutionContext {
   prepare?(signal?: AbortSignal): Promise<void>;
   bind?(emit: (event: PluginEvent) => void): void | Promise<unknown>;
 }
+
+export const prepareExecution: NonNullable<ServiceProvider["prepare"]> = async (
+  service,
+  signal,
+  emit,
+) => {
+  const execution = service as ExecutionContext;
+  await execution.bind?.(emit);
+  signal.throwIfAborted();
+  await execution.prepare?.(signal);
+};
 
 /** Narrows an opaque execution service for tool contribution or execution. */
 export function executionServiceOf(

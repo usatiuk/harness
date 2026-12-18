@@ -57,6 +57,7 @@ export class PluginHost {
     const toolContributors: ((caps: ModelCapabilities, ctx: ToolContributionContext) => Tool[])[] =
       [];
     const toolMiddleware: ToolMiddleware[] = [];
+    let hasOutputPolicy = false;
     const modelMiddleware: ModelMiddleware[] = [];
     const requestMiddleware: RequestMiddleware[] = [];
     const contractResolvers: ToolContractResolver[] = [];
@@ -85,6 +86,11 @@ export class PluginHost {
 
       const policies = plugin.policies?.() ?? {};
       if (policies.compaction) compaction.push(policies.compaction);
+      if (policies.output) {
+        if (hasOutputPolicy) throw new Error("multiple output policies");
+        hasOutputPolicy = true;
+        toolMiddleware.push(policies.output);
+      }
     }
 
     this.#toolContributors = toolContributors;
@@ -93,7 +99,8 @@ export class PluginHost {
       compaction: pick("compaction", compaction, noCompaction),
     };
     this.services = services;
-    this.toolMiddleware = [...toolMiddleware, truncateMiddleware()];
+    if (!hasOutputPolicy) toolMiddleware.push(truncateMiddleware());
+    this.toolMiddleware = toolMiddleware;
     this.modelMiddleware = modelMiddleware;
     this.requestMiddleware = requestMiddleware;
     this.#contractResolvers = contractResolvers;

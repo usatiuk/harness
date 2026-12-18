@@ -1,12 +1,11 @@
 import {
-  WINDOW_STATUS_KEY,
   type AgentRequestContext,
   type ContentBlock,
   type Plugin,
   type PluginContextItem,
 } from "@harness/protocol";
 
-const id = WINDOW_STATUS_KEY;
+const id = "context-notices";
 const minute = 60_000;
 
 // Each record describes only what the model has actually been told in this window.
@@ -68,6 +67,6 @@ export const contextNoticesPlugin = {
       boundary,
       latest?.type === "plugin_data" ? (latest.data as Snapshot) : undefined,
     );
-    return content.length ? [{ type: "context", key: id, content, data }] : [];
+    return content.length ? [{ type: "context", key: id, inherit: false, content, data }] : [];
   },
 } satisfies Plugin;

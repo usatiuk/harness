@@ -59,6 +59,35 @@ describe("SqliteStore (durable-only)", () => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
+  it("reads legacy notice scope while honoring explicit scope for the same key", async () => {
+    const path = tempDb();
+    const store = new SqliteStore(path);
+    const { id: conversationId } = await store.createConversation(record());
+    const { id: turnId } = await store.createTurn(conversationId);
+    const notice: NewItem = {
+      conversationId,
+      turnId,
+      type: "context",
+      key: "sandbox",
+      content: [],
+    };
+    const legacy = await store.appendItem(notice);
+    await store.appendItem({ ...notice, inherit: true });
+    store.close();
+    const db = new BetterSqlite3(path);
+    db.prepare("UPDATE items SET body=json_remove(body,'$.inherit') WHERE id=?").run(legacy.id);
+    db.close();
+    const reopened = new SqliteStore(path);
+    try {
+      expect(await reopened.listActiveItems(conversationId)).toMatchObject([
+        { inherit: false },
+        { inherit: true },
+      ]);
+    } finally {
+      reopened.close();
+    }
+  });
+
   it("reopens grouped history but rehydrates model selections without its store metadata", async () => {
     const path = tempDb();
     const before = new SqliteStore(path);
@@ -73,6 +102,7 @@ describe("SqliteStore (durable-only)", () => {
     ]);
     const selection = modelHistoryItem(notice!)!;
     expect(selection).not.toHaveProperty("group");
+    expect(selection).not.toHaveProperty("inherit");
     const build = await before.recordContextBuild({
       conversationId: conversation.id,
       tools: [],

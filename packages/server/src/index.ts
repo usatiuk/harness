@@ -1,6 +1,6 @@
 import { createQuestionsPlugin } from "@harness/questions";
 import { registerQuestionsServer } from "./questions.ts";
-import { FeedbackRuntime, feedbackPlugin } from "@harness/feedback";
+import { FeedbackRuntime, feedbackPlugin, evidenceRecorder } from "@harness/feedback";
 import { realpath } from "node:fs/promises";
 import {
   WorktreeManager,
@@ -198,7 +198,7 @@ export async function buildServerComposition(
     const service = new HarnessService({
       home,
       codeEvaluator: new QuickJsEvaluator(limits.codeCpuSeconds * 1000),
-      captureModelEvidence: () => feedback.captureEnabled(),
+      modelEvidence: evidenceRecorder(store, () => feedback.captureEnabled()),
       ...(settings.outputTokenCeiling === undefined
         ? {}
         : { outputTokenCeiling: settings.outputTokenCeiling }),

@@ -9,7 +9,6 @@ import {
   ContentInputError,
   ModelInvocationFailure,
   TransientModelFailure,
-  WINDOW_STATUS_KEY,
   conversationOf,
   costOf,
   lowCacheHitRate,
@@ -38,7 +37,8 @@ import {
   type Item,
   type ItemAppend,
   type ItemId,
-  type JsonValue,
+  type ModelAttemptEvidence,
+  type ModelEvidenceRecorder,
   type KernelEvent,
   type ModelConfig,
   type ModelIdentity,
@@ -115,11 +115,7 @@ function scopedWindow(active: Item[]): Item[] {
       if (i >= opening) return i !== opening;
       if (
         (item.type === "message" && item.role === "system") ||
-        (item.type === "context" &&
-          (item.key.startsWith("workspace:") ||
-            item.key === "sandbox" ||
-            item.key === "mcp" ||
-            item.key === WINDOW_STATUS_KEY))
+        (item.type === "context" && item.inherit === false)
       ) {
         omittedGroup = item.group?.first;
         return false;
@@ -212,7 +208,7 @@ export class Engine {
      *  of `@harness/config`. */
     private readonly resolveConfig: ConfigResolver,
     private readonly codeEvaluator: CodeEvaluator,
-    private readonly captureModelEvidence?: () => Promise<boolean>,
+    private readonly modelEvidence?: ModelEvidenceRecorder,
     private readonly outputTokenCeiling = 128_000,
   ) {
     this.#observers = host.observers.map((observer) => ({ observer }));
@@ -417,7 +413,29 @@ export class Engine {
     }
   }
 
-  /** Warm the live runtime and execution backend. Restored pending answers can start a turn. */
+  async #prepareServices(
+    runtime: Runtime,
+    signal: AbortSignal,
+    replacements?: Map<string, unknown>,
+  ) {
+    const conversationId = runtime.conversation.id;
+    for (const provider of this.host.services.values()) {
+      if (!provider.prepare || (replacements && !replacements.has(provider.key))) continue;
+      signal.throwIfAborted();
+      const service = replacements
+        ? replacements.get(provider.key)
+        : this.#service(runtime, provider.key);
+      await provider.prepare(service, signal, (event) => {
+        if (
+          this.#runtimes.get(conversationId) === runtime &&
+          !this.#rootScopeUnavailable(conversationId)
+        )
+          this.#emitPlugin({ ...event, conversationId });
+      });
+    }
+  }
+
+  /** Warm the live runtime and opted-in services. Restored pending answers can start a turn. */
   async prepare(conversationId: ConversationId): Promise<void> {
     const root = this.#rootOf(conversationId);
     if (conversationId === root) {
@@ -429,26 +447,10 @@ export class Engine {
     if (this.#rootScopeUnavailable(conversationId)) {
       throw new Error("cannot prepare a conversation during deactivation");
     }
-    const execution = this.#service(runtime, "execution") as
-      | {
-          bind?: (emit: (event: PluginEvent) => void) => void | Promise<unknown>;
-          prepare?: (signal?: AbortSignal) => Promise<void>;
-        }
-      | undefined;
     if (runtime.preparation) return runtime.preparation.done;
     const controller = new AbortController();
     const done = Promise.resolve()
-      .then(async () => {
-        await execution?.bind?.((event) => {
-          if (
-            this.#runtimes.get(conversationId) === runtime &&
-            !this.#rootScopeUnavailable(conversationId)
-          )
-            this.#emitPlugin({ conversationId, ...event });
-        });
-        controller.signal.throwIfAborted();
-        await execution?.prepare?.(controller.signal);
-      })
+      .then(() => this.#prepareServices(runtime, controller.signal))
       .finally(() => {
         runtime.preparation = undefined;
       });
@@ -1114,7 +1116,7 @@ export class Engine {
     if (previous.workspaceRoot === workspaceRoot) return;
     signal.throwIfAborted();
     const replacements = new Map<string, unknown>();
-    let committed = false;
+    const oldServices = new Map<string, unknown>();
     try {
       const next = {
         ...previous,
@@ -1124,44 +1126,41 @@ export class Engine {
       for (const provider of this.host.services.values()) {
         if (provider.scope === "workspace") replacements.set(provider.key, provider.for(next));
       }
-      const execution = replacements.get("execution") as
-        | {
-            bind?: (emit: (event: PluginEvent) => void) => void | Promise<unknown>;
-            prepare?: (signal?: AbortSignal) => Promise<void>;
-          }
-        | undefined;
-      await execution?.bind?.((event) =>
-        this.#emitPlugin({ conversationId: previous.id, ...event }),
-      );
-      await execution?.prepare?.(signal);
+      await this.#prepareServices(runtime, signal, replacements);
       signal.throwIfAborted();
       if (this.#rootScopeUnavailable(previous.id)) throw new Error("Conversation is closing");
       this.assertWorkspaceAvailable(workspaceRoot);
       const record = await this.store.updateConversationWorkspace(previous.id, workspaceRoot);
-      const oldServices = new Map<string, unknown>();
       for (const [key, service] of replacements) {
         if (runtime.services.has(key)) oldServices.set(key, runtime.services.get(key));
         runtime.services.set(key, service);
       }
       runtime.setConversation({ ...record, config: runtime.conversation.config });
-      committed = true;
-      const disposed = await Promise.allSettled(
-        [...oldServices].map(([key, service]) =>
-          Promise.resolve().then(() => this.host.services.get(key)?.dispose?.(service)),
-        ),
-      );
-      const failures = disposed.filter((result) => result.status === "rejected");
+    } catch (error) {
+      const failures = await this.#disposeServices(replacements);
       if (failures.length)
-        throw new Error("Workspace switched, but previous workspace cleanup failed");
-    } finally {
-      if (!committed) {
-        await Promise.all(
-          [...replacements].map(([key, service]) =>
-            Promise.resolve().then(() => this.host.services.get(key)?.dispose?.(service)),
-          ),
-        );
-      }
+        throw new AggregateError([error, ...failures], "Workspace switch and rollback failed", {
+          cause: error,
+        });
+      throw error;
     }
+    const failures = await this.#disposeServices(oldServices);
+    if (failures.length)
+      throw new AggregateError(
+        failures,
+        "Workspace switched, but previous workspace cleanup failed",
+      );
+  }
+
+  async #disposeServices(services: Map<string, unknown>): Promise<unknown[]> {
+    const results = await Promise.allSettled(
+      [...services].map(async ([key, service]) => this.host.services.get(key)?.dispose?.(service)),
+    );
+    const failures: unknown[] = [];
+    for (const result of results) {
+      if (result.status === "rejected") failures.push(result.reason);
+    }
+    return failures;
   }
 
   /** Applies the already-validated durable plugin override layer. */
@@ -1540,17 +1539,21 @@ export class Engine {
         ...(build.providerOptions !== undefined ? { providerOptions: build.providerOptions } : {}),
       };
 
-      let evidenceId: string | undefined;
-      const evidenceByEvent = (await this.captureModelEvidence?.())
-        ? new WeakMap<ModelStreamEvent, string>()
-        : undefined;
+      let evidence: ModelAttemptEvidence | undefined;
+      const recording =
+        this.modelEvidence && (await this.modelEvidence.enabled())
+          ? {
+              recorder: this.modelEvidence,
+              byEvent: new WeakMap<ModelStreamEvent, ModelAttemptEvidence>(),
+            }
+          : undefined;
       const calls: ToolCall[] = [];
       let completed: Extract<ModelStreamEvent, { type: "completed" }> | undefined;
       let sawOutput = false;
       const preview = new ModelPreview();
       const savePartial = async (): Promise<void> => {
         const partial = preview.takePartial();
-        if (partial) await this.#appendOutputItem(partial, conversation, turnId, evidenceId);
+        if (partial) await this.#appendOutputItem(partial, conversation, turnId, evidence);
       };
 
       // --- Consume phase: assistant content, in emission order. ---
@@ -1599,10 +1602,10 @@ export class Engine {
           signal,
           provider,
           toolSet,
-          evidenceByEvent,
+          recording,
         );
         for await (const event of invocation.stream) {
-          evidenceId = evidenceByEvent?.get(event);
+          evidence = recording?.byEvent.get(event);
           if (completed)
             throw new Error("provider emitted an event after completed", {
               cause: completed.error,
@@ -1638,15 +1641,15 @@ export class Engine {
             case "message":
             case "reasoning": {
               sawOutput = true;
-              await this.#appendOutputItem(event, conversation, turnId, evidenceId);
+              await this.#appendOutputItem(event, conversation, turnId, evidence);
               break;
             }
             case "provider_output":
-              await this.#appendOutputItem(event, conversation, turnId, evidenceId);
+              await this.#appendOutputItem(event, conversation, turnId, evidence);
               break;
             case "tool_call": {
               sawOutput = true;
-              const call = await this.#appendOutputItem(event, conversation, turnId, evidenceId);
+              const call = await this.#appendOutputItem(event, conversation, turnId, evidence);
               if (call) calls.push(call);
               break;
             }
@@ -1763,48 +1766,34 @@ export class Engine {
     output: ModelOutputItem,
     conversation: Conversation,
     turnId: TurnId,
-    evidenceId?: string,
+    evidence?: ModelAttemptEvidence,
   ): Promise<ToolCall | undefined> {
-    if (output.type !== "tool_call") {
-      const base = {
-        conversationId: conversation.id,
-        turnId,
-        content: output.content,
-      };
-      const item = await this.store.appendItem(
-        output.type === "message"
+    const base = { conversationId: conversation.id, turnId };
+    const item = await this.store.appendItem(
+      output.type === "tool_call"
+        ? {
+            ...base,
+            type: "tool_call",
+            callId: output.callId,
+            name: output.name,
+            args: output.args,
+          }
+        : output.type === "message"
           ? {
               ...base,
               type: "message",
               role: "assistant",
+              content: output.content,
               ...(output.phase !== undefined ? { phase: output.phase } : {}),
             }
-          : { ...base, type: output.type },
-      );
-      if (evidenceId)
-        await this.store.putPluginState("model-evidence", conversation.id, `item:${item.id}`, {
-          attemptId: evidenceId,
-        });
-      if (output.payload)
-        await this.store.putProviderPayload({ ...output.payload, itemId: item.id });
-      this.#emitKernel({ type: "item.appended", conversationId: conversation.id, item });
-      return undefined;
-    }
-    const item = await this.store.appendItem({
-      conversationId: conversation.id,
-      turnId,
-      type: "tool_call",
-      callId: output.callId,
-      name: output.name,
-      args: output.args,
-    });
-    if (evidenceId)
-      await this.store.putPluginState("model-evidence", conversation.id, `item:${item.id}`, {
-        attemptId: evidenceId,
-      });
+          : { ...base, type: output.type, content: output.content },
+    );
+    await evidence?.link(item.id);
     if (output.payload) await this.store.putProviderPayload({ ...output.payload, itemId: item.id });
     this.#emitKernel({ type: "item.appended", conversationId: conversation.id, item });
-    return { callId: output.callId, name: output.name, args: output.args };
+    return item.type === "tool_call"
+      ? { callId: item.callId, name: item.name, args: item.args }
+      : undefined;
   }
 
   /** Pairs every persisted call with exactly one result through the common dispatch path. */
@@ -2295,19 +2284,21 @@ export class Engine {
     signal: AbortSignal,
     provider: ModelProvider,
     toolSet?: ToolSet,
-    evidenceByEvent?: WeakMap<ModelStreamEvent, string>,
+    recording?: {
+      recorder: ModelEvidenceRecorder;
+      byEvent: WeakMap<ModelStreamEvent, ModelAttemptEvidence>;
+    },
   ): { stream: AsyncIterable<ModelStreamEvent>; readonly attempts: number } {
-    const store = this.store;
     const context: ModelCallContext = {
       conversationId,
       rootConversationId: this.#rootOf(conversationId),
     };
-    const captureScope = new AsyncLocalStorage<((body: JsonValue) => Promise<void>) | undefined>();
-    if (evidenceByEvent)
+    const captureScope = recording && new AsyncLocalStorage<ModelAttemptEvidence>();
+    if (captureScope)
       context.captureRequest = async (body) => {
         const capture = captureScope.getStore();
         if (!capture) throw new Error("Native request capture has no invocation scope");
-        await capture(body);
+        await capture.captureRequest(body);
       };
     // Host accounting belongs to the logical invocation, not any selected output event.
     let providerAttempts = 0;
@@ -2337,34 +2328,20 @@ export class Engine {
             ({ item }) => "content" in item && item.content.some((block) => block.type === "image"),
           ),
         );
-        let attemptId: string | undefined;
-        let capture: ((body: JsonValue) => Promise<void>) | undefined;
-        if (evidenceByEvent) {
-          attemptId = randomUUID();
-          const capturedId = attemptId;
-          const trace = {
-            request: nextRequest,
-            nativeRequest: null as JsonValue | null,
-            limitation:
-              "Native body not exposed by this adapter; canonical effective request recorded.",
-          };
-          await store.putPluginState("model-evidence", conversationId, capturedId, trace);
-          capture = async (body) => {
-            trace.nativeRequest = body;
-            trace.limitation =
-              "Provider-side token rendering is not inspectable; native request body recorded.";
-            await store.putPluginState("model-evidence", conversationId, capturedId, trace);
-          };
-        }
+        const capture = await recording?.recorder.startAttempt(conversationId, nextRequest);
         try {
           providerAttempts++;
+          if (!capture || !captureScope || !recording) {
+            yield* provider.stream(nextRequest, signal, context);
+            return;
+          }
           const iterator = provider.stream(nextRequest, signal, context)[Symbol.asyncIterator]();
           try {
             for (;;) {
               const result = await captureScope.run(capture, () => iterator.next());
               if (result.done) break;
               const event = result.value;
-              if (attemptId) evidenceByEvent!.set(event, attemptId);
+              recording.byEvent.set(event, capture);
               yield event;
             }
           } finally {
@@ -2806,7 +2783,7 @@ export class Engine {
         { type: "text", text: instructions },
         {
           type: "text",
-          text: "Cite sources using Markdown links. Use $...$ for inline math and $$ on separate lines for display math. Escape literal dollar signs as \\$ in prose. Apply the latest AGENTS.md notice for each source and scope, including removals.",
+          text: "Cite sources using Markdown links. Use $...$ for inline math and $$ on separate lines for display math. Escape literal dollar signs as \\$ in prose.",
         },
       ],
     };
@@ -2834,6 +2811,7 @@ export class Engine {
       items.push({
         type: "context",
         key,
+        inherit: false,
         content: [
           {
             type: "text",

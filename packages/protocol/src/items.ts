@@ -6,9 +6,6 @@ import { outputRefSchema, type ToolStatus, type OutputRef } from "./tools.ts";
 import { jsonValueSchema, type JsonValue } from "./rpc.ts";
 import { deliverySourceSchema, type DeliverySource } from "./delivery.ts";
 
-/** Durable context key for model, clock and capacity updates superseded by a new system opening. */
-export const WINDOW_STATUS_KEY = "context-notices";
-
 interface ItemBase<Turn extends TurnId | null = TurnId> {
   id: ItemId;
   /** Store-owned inclusive endpoints of an indivisible history group. */
@@ -62,7 +59,7 @@ export type Item =
   | (ItemBase & { type: "compaction"; windowStart: ItemId; content: ContentBlock[] })
   | (ItemBase & { type: "plugin_data"; plugin: string; data: JsonValue })
   // Model-visible context, appended at the boundary where it was discovered.
-  | (ItemBase & { type: "context"; content: ContentBlock[]; key: string });
+  | (ItemBase & { type: "context"; content: ContentBlock[]; key: string; inherit?: boolean });
 
 export type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
@@ -75,11 +72,12 @@ export type NewItem = DistributiveOmit<
 /** A bare input is independent; a nested array explicitly groups its members. */
 export type ItemAppend = NewItem | readonly NewItem[];
 
-/** Group boundaries belong to history manipulation, not prompts or public item payloads. */
-export function withoutHistoryGroup(item: Item): DistributiveOmit<Item, "group"> {
-  if (!item.group) return item;
+/** Branch selection metadata stays in storage, outside prompts and public items. */
+export function withoutHistoryMetadata(item: Item): DistributiveOmit<Item, "group" | "inherit"> {
+  if (!item.group && !("inherit" in item)) return item;
   const visible = { ...item };
   delete visible.group;
+  if (visible.type === "context") delete visible.inherit;
   return visible;
 }
 
@@ -167,6 +165,7 @@ export const itemSchema = z.discriminatedUnion("type", [
   z.object({
     ...baseShape,
     type: z.literal("context"),
+    inherit: z.boolean().optional(),
     content: z.array(contentBlockSchema),
     key: z.string(),
   }),

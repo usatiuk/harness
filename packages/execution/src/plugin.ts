@@ -1,5 +1,6 @@
 import type { Conversation, Plugin } from "@harness/protocol";
 import { LocalExecutionContext } from "./local.ts";
+import { prepareExecution } from "./context.ts";
 
 /**
  * Contributes the local filesystem/child-process substrate as a per-conversation service
@@ -12,6 +13,7 @@ export const localExecutionPlugin: Plugin = {
     {
       key: "execution",
       scope: "workspace",
+      prepare: prepareExecution,
       for: (conversation: Conversation) => new LocalExecutionContext(conversation.workspaceRoot),
     },
   ],

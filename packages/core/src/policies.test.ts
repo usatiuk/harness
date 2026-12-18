@@ -28,7 +28,6 @@ const item = (id: string, seq: number): Extract<Item, { type: "message" }> => ({
 
 describe("truncateMiddleware", () => {
   const call: ToolCall = { callId: "1", name: "echo", args: {} };
-  // No execution backend wired ⇒ truncate caps the text itself.
   const ctx = { service: () => undefined } as unknown as ToolMiddlewareContext;
 
   it("caps long text and leaves short text untouched", async () => {

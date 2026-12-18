@@ -12,6 +12,7 @@ import { SqliteStore } from "@harness/store-sqlite";
 import {
   isKernelEvent,
   textOf,
+  withoutHistoryMetadata,
   type HarnessEvent,
   type ModelProvider,
   type ModelRequest,
@@ -196,10 +197,14 @@ it("keeps previews ephemeral and finalized phases, reasoning and search hints du
     expect(requests).toHaveLength(1);
     await session.shutdown();
     await host.shutdown();
+    const stored = await store.listOwnedItems(conversation.id);
+    expect(stored.find((item) => item.type === "context")).toHaveProperty("inherit", false);
+    expect(items.find((item) => item.type === "context")).not.toHaveProperty("inherit");
+    expect(stored.map(withoutHistoryMetadata)).toEqual(items);
     store.close();
     const reopened = new SqliteStore(path);
     try {
-      expect(await reopened.listOwnedItems(conversation.id)).toEqual(items);
+      expect(await reopened.listOwnedItems(conversation.id)).toEqual(stored);
       expect((await reopened.listModelUsage(conversation.id)).at(-1)).toMatchObject({
         providerUsage: { searches: 1 },
         costIncomplete: true,

@@ -46,7 +46,9 @@ or perfect replay is promised. Untracked file contents are not captured.
 
 OpenAI chat/Responses adapters expose post-format request bodies through the
 optional model-call capture hook. Core links finalized outputs to the originating
-attempt, retaining logical middleware context identity. Native chat requests are
+attempt, retaining logical middleware context identity. The server supplies
+the feedback recorder, which owns trace storage and item links. Disabled
+capture skips recorder writes and native capture hooks. Native chat requests are
 exported; other native artifacts remain in Harness. Canonical context still
 travels. Opaque provider payloads, headers and environment credentials are excluded.
 Readable chat reasoning is distinguished from summaries/unknown artifacts.

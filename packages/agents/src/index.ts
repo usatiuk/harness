@@ -65,6 +65,7 @@ const nearestExistingRealPath = async (start: string): Promise<string> => {
 const renderInstruction = (file: InstructionFile, global: boolean): string =>
   [
     `AGENTS.md instructions from ${file.path}`,
+    "Apply the latest notice for this source and scope, including removals.",
     global
       ? "Scope: all conversations on this Harness server. Applicable project instructions follow."
       : `Scope: ${dirname(file.path)} and its descendants. Deeper AGENTS.md files take precedence.`,
@@ -178,15 +179,11 @@ export function createAgentsPlugin(home: string): Plugin {
         const key = canonicalKey(path);
         if (checked.has(key)) continue;
         checked.add(key);
-        const digest = file ? createHash("sha256").update(file.content).digest("hex") : null;
-        if ((known.get(key)?.digest ?? null) === digest) continue;
-        notice(
-          path,
-          digest,
-          file
-            ? renderInstruction(file, canonicalKey(directory) === canonicalKey(home))
-            : `AGENTS.md removed: ${path}. Its earlier instructions no longer apply.`,
-        );
+        const text = file
+          ? renderInstruction(file, canonicalKey(directory) === canonicalKey(home))
+          : `AGENTS.md removed: ${path}. Its earlier instructions no longer apply.`;
+        const digest = file ? createHash("sha256").update(text).digest("hex") : null;
+        if ((known.get(key)?.digest ?? null) !== digest) notice(path, digest, text);
       }
       // A fork can open a window on inherited history from a different workspace.
       if (boundary.type === "workspace" || boundary.type === "window") {

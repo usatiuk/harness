@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { Plugin, ToolMiddleware } from "@harness/protocol";
-import { BoundedToolOutput, OUTPUT_SPILL_SERVICE, type OpenOutputSpill } from "@harness/core";
+import {
+  BoundedToolOutput,
+  OUTPUT_SPILL_SERVICE,
+  truncateResult,
+  type OpenOutputSpill,
+} from "@harness/core";
 import { boundView, executionOf } from "@harness/execution";
 
 const VIEW = { maxLines: 200, maxLineBytes: 1024, maxTotalBytes: 16 * 1024, mode: "head" as const };
@@ -39,7 +44,8 @@ export function outputBoundMiddleware(): ToolMiddleware {
     id: "output-bound",
     async wrap(call, ctx, next) {
       const result = await next(call);
-      if (call.parentCallId || result.preserveModelView || !ctx.service("execution")) return result;
+      if (call.parentCallId || result.preserveModelView) return result;
+      if (!ctx.service("execution")) return truncateResult(result);
       const output = new BoundedToolOutput(() => openSpill(ctx, "lines"));
       let content;
       try {
@@ -55,5 +61,5 @@ export function outputBoundMiddleware(): ToolMiddleware {
 export const outputPlugin: Plugin = {
   id: "output",
   services: () => [{ key: OUTPUT_SPILL_SERVICE, for: () => openSpill }],
-  toolMiddleware: () => [outputBoundMiddleware()],
+  policies: () => ({ output: outputBoundMiddleware() }),
 };

@@ -8,6 +8,7 @@ import {
   type NewContextBuild,
   type NewItem,
   type ToolMiddleware,
+  type ToolResult,
 } from "@harness/protocol";
 
 const COMPACTION_PROMPT = `Write a self-contained handoff for the agent that will continue this session. After compaction, the agent will see this handoff instead of the messages exchanged in this session so far. Assume it knows nothing you learned here unless you put it in the handoff.
@@ -150,23 +151,25 @@ export function estimateContextTokens(
   return imageTokens + Math.ceil(ascii / 4 + nonAsciiCodeUnits);
 }
 
-/**
- * Caps each text block of the tool's result, but only when there is no execution backend to spill
- * to a file — otherwise the output-bounding middleware preserves the full output, so this defers.
- */
-export function truncateMiddleware(maxChars = 10_000): ToolMiddleware {
+/** Default text cap when no output policy is installed. */
+export function truncateMiddleware(maxChars?: number): ToolMiddleware {
   return {
     id: "truncate",
-    async wrap(call, ctx, next) {
+    async wrap(call, _ctx, next) {
       const result = await next(call);
       // Nested results go to the guest unprojected; the engine bounds the recorded copy.
-      if (call.parentCallId || ctx.service("execution")) return result;
-      const forModel = result.forModel.map((block) =>
-        block.type === "text" && block.text.length > maxChars
-          ? { type: "text" as const, text: `${block.text.slice(0, maxChars)}…[truncated]` }
-          : block,
-      );
-      return { ...result, forModel };
+      return call.parentCallId || result.preserveModelView
+        ? result
+        : truncateResult(result, maxChars);
     },
   };
+}
+
+export function truncateResult(result: ToolResult, maxChars = 10_000): ToolResult {
+  const forModel = result.forModel.map((block) =>
+    block.type === "text" && block.text.length > maxChars
+      ? { type: "text" as const, text: `${block.text.slice(0, maxChars)}…[truncated]` }
+      : block,
+  );
+  return { ...result, forModel };
 }

@@ -66,6 +66,17 @@ describe("PluginHost", () => {
     ).toThrow(/composition not yet supported/);
   });
 
+  it("rejects competing output policies", () => {
+    const policies = () => ({ output: passThrough("bound") });
+    expect(
+      () =>
+        new PluginHost([
+          { id: "a", policies },
+          { id: "b", policies },
+        ]),
+    ).toThrow(/multiple output policies/);
+  });
+
   it("collects tool middleware in registration order, default truncate innermost", () => {
     const host = new PluginHost([
       { id: "p1", toolMiddleware: () => [passThrough("a")] },

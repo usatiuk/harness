@@ -22,7 +22,9 @@ import {
   feedbackDecisions,
   nativeChatRequest,
   MAX_EVIDENCE_BYTES,
+  EVIDENCE_KEY,
 } from "./evidence.ts";
+export { evidenceRecorder } from "./evidence.ts";
 
 const execute = promisify(execFile);
 export const feedbackTokenKey = (endpoint: string): string =>
@@ -121,7 +123,7 @@ export class FeedbackRuntime {
     const config = await this.config();
     let pending = 0,
       failed = 0;
-    let storageBytes = await this.store.getPluginStateSize("model-evidence");
+    let storageBytes = await this.store.getPluginStateSize(EVIDENCE_KEY);
     for (const path of await this.files()) storageBytes += (await stat(path)).size;
     for (const path of await this.paths()) {
       const entry = JSON.parse(await readFile(join(this.directory, path), "utf8")) as Pending;
@@ -188,7 +190,7 @@ export class FeedbackRuntime {
       return null;
     });
     session.onRequest(feedbackClearRequest, async () => {
-      await this.store.deletePluginState("model-evidence");
+      await this.store.deletePluginState(EVIDENCE_KEY);
       for (const path of await this.files()) await rm(path, { force: true });
       return null;
     });

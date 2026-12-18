@@ -312,6 +312,7 @@ describe("HarnessService", () => {
       overrides: { instructions: "", model: { provider: "fake", model: "fake-1" } },
     });
     await service.prepare(conv.id);
+    service.service(conv.id, "execution");
     service.service(conv.id, "activities");
 
     await expect(service.deactivateSession(conv.id)).rejects.toThrow(

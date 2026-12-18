@@ -289,6 +289,64 @@ it("reserves source during Git preparation and aborts it on forced close", async
   expect((await store.getConversation(record.id))?.workspaceRoot).toBe(first);
 });
 
+it.each([false, true])(
+  "drains workspace rollback with cleanup failure = %s",
+  async (failCleanup) => {
+    const store = new InMemoryStore();
+    const { id } = await store.createConversation({ workspaceRoot: "/first", overrides: {} });
+    const disposed: unknown[] = [];
+    const engine = new Engine(
+      store,
+      new PluginHost([
+        {
+          id: "test",
+          services: () => [
+            {
+              key: "preview",
+              scope: "workspace",
+              for: ({ workspaceRoot }) => workspaceRoot,
+              prepare(service) {
+                if (service === "/second") throw new Error("cannot prepare preview");
+              },
+              async dispose(service) {
+                await new Promise<void>((resolve) => setImmediate(resolve));
+                disposed.push(service);
+              },
+            },
+            {
+              key: "cache",
+              scope: "workspace",
+              for: ({ workspaceRoot }) => workspaceRoot,
+              dispose() {
+                if (failCleanup) throw new Error("cannot close cache");
+              },
+            },
+            {
+              key: "lazy",
+              for: () => {
+                throw new Error("unexpected activation");
+              },
+            },
+          ],
+        },
+      ]),
+      async () => ({ instructions: "", model: { provider: "fake", model: "fake" } }),
+      unusedCodeEvaluator,
+    );
+    await engine.prepare(id);
+    expect(engine.existingServiceFor(id, "preview")).toBe("/first");
+    const switching = engine.switchWorkspace(id, async () => "/second");
+    if (failCleanup)
+      await expect(switching).rejects.toMatchObject({
+        errors: [new Error("cannot prepare preview"), new Error("cannot close cache")],
+      });
+    else await expect(switching).rejects.toThrow("cannot prepare preview");
+    expect(engine.existingServiceFor(id, "preview")).toBe("/first");
+    expect((await store.getConversation(id))?.workspaceRoot).toBe("/first");
+    expect(disposed).toEqual(["/second"]);
+  },
+);
+
 it("excludes administrative workspace preparation from deletion in both directions", async () => {
   const store = new InMemoryStore();
   const engine = new Engine(

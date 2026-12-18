@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ContentBlock } from "./content.ts";
 import type { ConversationId, ItemId } from "./ids.ts";
-import { withoutHistoryGroup, type DistributiveOmit, type Item } from "./items.ts";
+import { withoutHistoryMetadata, type DistributiveOmit, type Item } from "./items.ts";
 import type { JsonValue } from "./rpc.ts";
 
 export interface ModelIdentity {
@@ -207,12 +207,12 @@ export interface InlineMessage {
 
 export type ModelHistoryItem = DistributiveOmit<
   Exclude<Item, { type: "plugin_data" | "provider_output" }>,
-  "group"
+  "group" | "inherit"
 >;
 
 /** Canonical projection used for requests and rehydrating their recorded selections. */
 export function modelHistoryItem(canonical: Item): ModelHistoryItem | undefined {
-  const item = withoutHistoryGroup(canonical);
+  const item = withoutHistoryMetadata(canonical);
   if (item.type === "provider_output" || item.type === "plugin_data") return;
   if ((item.type === "tool_call" || item.type === "tool_result") && item.parentCallId) return;
   if (item.type !== "tool_result") return item;
@@ -397,6 +397,20 @@ export type ModelStreamEvent =
       /** Terminal provider outcome that must be recorded, then fail the logical invocation. */
       error?: string;
     };
+
+/** Optional recording of a provider attempt and the history items produced by it. */
+export interface ModelAttemptEvidence {
+  captureRequest: (body: JsonValue) => Promise<void>;
+  link: (itemId: ItemId) => Promise<void>;
+}
+
+export interface ModelEvidenceRecorder {
+  enabled(): Promise<boolean>;
+  startAttempt(
+    conversationId: ConversationId,
+    request: ModelRequest,
+  ): Promise<ModelAttemptEvidence>;
+}
 
 /** Invocation identity is independent of prompt content and survives logical retries. */
 export interface ModelCallContext {

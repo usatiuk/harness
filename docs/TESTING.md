@@ -1592,7 +1592,10 @@ construction, not live Anthropic/Gemini/LiteLLM acceptance.
 
 `service/src/workspace-switch.test.ts` covers complete-batch switching (including
 real QuickJS parallel calls), refreshed instructions/execution, overlapping config
-resolution, forced-close cancellation and deletion admission. `worktrees/src/git.test.ts`
+resolution, forced-close cancellation, deletion admission and rollback with
+multiple service disposers. `output/src/output.test.ts` checks direct and nested
+results with the output plugin and execution backend independently present or
+absent. `worktrees/src/git.test.ts`
 uses real isolated repositories for dirty/primary protection, failed creation and
 post-Git persistence failure recovery. It also covers explicit Git branch names,
 invalid/name-namespace conflicts before ownership,
@@ -1647,6 +1650,8 @@ filesystem entitlement issue. The product still uses the devcontainer CLI.
 
 ## MAI feedback capture
 
+`server/src/model-evidence.test.ts` checks disabled capture, buffered retries and
+concurrent attempt correlation using the feedback recorder.
 `server/src/feedback.test.ts` exercises real RPC/SQLite capture against a temporary
 HTTP receiver: disabled configuration, queued offline delivery, explicit retry,
 stable case identity and exclusion of opaque artifacts. Core engine regressions

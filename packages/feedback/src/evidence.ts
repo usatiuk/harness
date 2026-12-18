@@ -1,5 +1,7 @@
+import { randomUUID } from "node:crypto";
 import {
   jsonValueSchema,
+  type ModelEvidenceRecorder,
   type Store,
   type ConversationId,
   type ItemId,
@@ -8,6 +10,36 @@ import {
 import type { FeedbackDecision } from "./client.ts";
 
 export const MAX_EVIDENCE_BYTES = 32 * 1024 * 1024;
+export const EVIDENCE_KEY = "model-evidence";
+
+export function evidenceRecorder(
+  store: Store,
+  enabled: () => Promise<boolean>,
+): ModelEvidenceRecorder {
+  return {
+    enabled,
+    async startAttempt(conversationId, request) {
+      const attemptId = randomUUID();
+      await store.putPluginState(EVIDENCE_KEY, conversationId, attemptId, {
+        request,
+        nativeRequest: null,
+        limitation:
+          "Native body not exposed by this adapter; canonical effective request recorded.",
+      });
+      return {
+        captureRequest: (nativeRequest) =>
+          store.putPluginState(EVIDENCE_KEY, conversationId, attemptId, {
+            request,
+            nativeRequest,
+            limitation:
+              "Provider-side token rendering is not inspectable; native request body recorded.",
+          }),
+        link: (itemId) =>
+          store.putPluginState(EVIDENCE_KEY, conversationId, `item:${itemId}`, { attemptId }),
+      };
+    },
+  };
+}
 type Output = Item & { reasoningKind?: string };
 type Trace = { request?: unknown; nativeRequest?: unknown; limitation?: string };
 
@@ -75,7 +107,7 @@ export async function feedbackBranch(store: Store, conversationId: ConversationI
     )
       continue;
     const link = (await store.getPluginState(
-      "model-evidence",
+      EVIDENCE_KEY,
       item.conversationId,
       `item:${item.id}`,
     )) as { attemptId?: string } | undefined;
@@ -83,7 +115,7 @@ export async function feedbackBranch(store: Store, conversationId: ConversationI
   }
   const attemptId = links.get(decision.id);
   const trace = attemptId
-    ? ((await store.getPluginState("model-evidence", decision.conversationId, attemptId)) as
+    ? ((await store.getPluginState(EVIDENCE_KEY, decision.conversationId, attemptId)) as
         Trace | undefined)
     : undefined;
   return {
@@ -128,7 +160,7 @@ export async function feedbackDecisions(
   let remaining = Math.max(0, maxBytes - 1024);
   let omitted = 0;
   for (const [id, outputs] of groups) {
-    const trace = (await store.getPluginState("model-evidence", outputs[0]!.conversationId, id)) as
+    const trace = (await store.getPluginState(EVIDENCE_KEY, outputs[0]!.conversationId, id)) as
       Trace | undefined;
     const entry: FeedbackDecision = {
       id,

@@ -135,15 +135,14 @@ describe("HarnessRpcSession", () => {
           id: "workspace",
           services: () => [
             {
-              key: "execution",
-              for: () => ({
-                async prepare(signal: AbortSignal) {
-                  if (!hold) return;
-                  signal.addEventListener("abort", interrupted.open, { once: true });
-                  preparing.open();
-                  await cleaned.reached;
-                },
-              }),
+              key: "slow-service",
+              for: () => ({}),
+              async prepare(_service, signal) {
+                if (!hold) return;
+                signal.addEventListener("abort", interrupted.open, { once: true });
+                preparing.open();
+                await cleaned.reached;
+              },
             },
           ],
         },

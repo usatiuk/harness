@@ -975,7 +975,7 @@ export class SqliteStore implements Store {
 }
 
 function rowToItem(row: ItemRow): Item {
-  return itemSchema.parse({
+  const item = itemSchema.parse({
     id: row.id,
     conversationId: row.conversation_id,
     turnId: row.turn_id,
@@ -985,6 +985,12 @@ function rowToItem(row: ItemRow): Item {
     type: row.type,
     ...(JSON.parse(row.body) as object),
   }) as Item;
+  // Older rows predate explicit scope. Preserve the selection used when they were written.
+  if (item.type === "context" && item.inherit === undefined)
+    item.inherit =
+      !item.key.startsWith("workspace:") &&
+      !["mcp", "sandbox", "context-notices"].includes(item.key);
+  return item;
 }
 
 function rowToModelUsage(row: Database["model_usage"]): ModelUsage {

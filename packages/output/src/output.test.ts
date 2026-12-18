@@ -6,10 +6,12 @@ import type {
   ContentBlock,
   ConversationId,
   ToolMiddlewareContext,
+  ToolHandler,
   ToolResult,
 } from "@harness/protocol";
 import { LocalExecutionContext } from "@harness/execution";
-import { outputBoundMiddleware } from "./output.ts";
+import { PluginHost } from "@harness/core";
+import { outputBoundMiddleware, outputPlugin } from "./output.ts";
 
 const created: string[] = [];
 async function tmpRoot(): Promise<string> {
@@ -124,7 +126,7 @@ describe("outputBoundMiddleware", () => {
     expect(text(result.forModel)).toContain("full output preserved at");
   });
 
-  it("leaves small output and execution-less calls untouched", async () => {
+  it("leaves small output untouched", async () => {
     const small: ToolResult = { forModel: [{ type: "text", text: "small" }], status: "ok" };
     const withExec = ctxWith({}, new LocalExecutionContext(await tmpRoot()));
     expect(
@@ -134,15 +136,25 @@ describe("outputBoundMiddleware", () => {
         passthrough(small),
       ),
     ).toBe(small);
+  });
 
+  it.each([
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true],
+  ])("bounds direct output with output plugin %s and backend %s", async (plugin, backend) => {
+    const host = new PluginHost(plugin ? [outputPlugin] : []);
+    const ctx = ctxWith({}, backend ? new LocalExecutionContext(await tmpRoot()) : undefined);
     const big: ToolResult = { forModel: [{ type: "text", text: oversized }], status: "ok" };
-    const noExec = ctxWith(); // execution undefined ⇒ defer to the core truncate floor
-    expect(
-      await outputBoundMiddleware().wrap(
-        { callId: "x", name: "command", args: {} },
-        noExec,
-        passthrough(big),
-      ),
-    ).toBe(big);
+    const call = { callId: "x", name: "command", args: {} };
+    const invoke = host.toolMiddleware.reduceRight<ToolHandler>(
+      (next, mw) => (c) => mw.wrap(c, ctx, next),
+      passthrough(big),
+    );
+    const output = text((await invoke(call)).forModel);
+    expect(output.length).toBeLessThan(oversized.length);
+    expect(output.includes(".harness")).toBe(plugin && backend);
+    expect(await invoke({ ...call, parentCallId: "parent" })).toBe(big);
   });
 });

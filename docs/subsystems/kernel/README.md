@@ -123,13 +123,19 @@ control continuation.
 - Ordered tool, model, and request middleware.
 - Cache-stable context sources.
 - Per-conversation services exposed through `ctx.service(key)`.
-- One compaction policy contribution.
+- At most one compaction policy and one output policy.
 - Read-only observers and typed plugin events.
 
 Duplicate plugin ids and service keys fail fast. Tool-middleware ordering
 dependencies must name a contributor already registered outside the dependent
-plugin. Multiple compaction policies are rejected because no composition rule is
-currently implemented.
+plugin. The output policy runs at its plugin's middleware position. Without
+one, the host installs the default text cap innermost.
+
+Services opt into activation through `ServiceProvider.prepare`. The engine
+passes the instance, cancellation signal and conversation event emitter.
+Workspace switches prepare replacements before committing the new root.
+Rollback waits for all replacement disposals and preserves preparation and
+cleanup errors together.
 
 Tool middleware owns execution-time transformation, approval, output handling,
 and context staging. Model middleware sees every model call, including agent,

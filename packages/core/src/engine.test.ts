@@ -1065,6 +1065,7 @@ describe("Engine — turn cycle", () => {
     );
     const conv = await store.createConversation(newConversationInput(CONFIG));
     await engine.prepare(conv.id);
+    engine.serviceFor(conv.id, "execution");
 
     const closing = engine.deactivate(conv.id);
     await disposalStarted;
@@ -3766,10 +3767,19 @@ describe("Engine — context injection", () => {
         const active = await ctx.active();
         if (boundary.type === "agentRequest") {
           const text = boundary.toolNames.includes("echo") ? "Echo is available." : "No echo tool.";
-          const previous = active.findLast((item) => item.type === "context" && item.key === "mcp");
+          const previous = active.findLast(
+            (item) => item.type === "context" && item.key === "roster",
+          );
           return previous?.type === "context" && textOf(previous.content) === text
             ? []
-            : [{ type: "context", key: "mcp", content: [{ type: "text", text }] }];
+            : [
+                {
+                  type: "context",
+                  key: "roster",
+                  inherit: false,
+                  content: [{ type: "text", text }],
+                },
+              ];
         }
         return boundary.type === "window" &&
           !active.some((item) => item.type === "plugin_data" && item.data === "digest")
@@ -3820,7 +3830,7 @@ describe("Engine — context injection", () => {
         (item) => item.type === "context" && item.key.startsWith("workspace:"),
       );
       expect(workspace).toMatchObject([{ conversationId: child.id }]);
-      const tools = items.filter((item) => item.type === "context" && item.key === "mcp");
+      const tools = items.filter((item) => item.type === "context" && item.key === "roster");
       if (auxiliaryPrompt(request)) expect(tools).toHaveLength(0);
       else {
         expect(tools).toMatchObject([{ conversationId: child.id }]);
@@ -4971,115 +4981,6 @@ describe("Engine — usage recording", () => {
     const usageEvent = events.filter(isKernelEvent).find((e) => e.type === "usage.changed");
     expect(usageEvent?.summary.cost ?? null).toBeCloseTo(expected, 10);
   });
-});
-
-it("binds buffered middleware output to its producing request rather than the latest attempt", async () => {
-  const store = new InMemoryStore(counterIdGenerator(), fixedClock());
-  const firstStep = textStep("first answer");
-  const provider = new FakeProvider([firstStep, textStep("discarded answer")]);
-  const middleware: ModelMiddleware = {
-    id: "buffered-attempts",
-    async *wrap(request, _context, next) {
-      const first: ModelStreamEvent[] = [];
-      for await (const event of next({
-        ...request,
-        items: [...request.items, inlineMessage("user", "first effective prompt")],
-      }))
-        first.push(event);
-      expect(first.at(-1)).toBe(firstStep.at(-1));
-      expect(first.at(-1)).not.toHaveProperty("attempts");
-      for await (const event of next({
-        ...request,
-        items: [...request.items, inlineMessage("user", "second effective prompt")],
-      })) {
-        void event;
-      }
-      yield* first;
-    },
-  };
-  const engine = new Engine(
-    store,
-    new PluginHost([
-      { id: "fake", providers: () => [provider], modelMiddleware: () => [middleware] },
-    ]),
-    testConfigResolver(),
-    unusedCodeEvaluator,
-    async () => true,
-  );
-  const conversation = await store.createConversation(newConversationInput(CONFIG));
-  await engine.deliver(conversation.id, userInput("go"));
-  await engine.whenIdle(conversation.id);
-  const item = (await store.listActiveItems(conversation.id)).find(
-    (candidate) => candidate.type === "message" && candidate.role === "assistant",
-  );
-  expect(item).toBeDefined();
-  const link = (await store.getPluginState(
-    "model-evidence",
-    conversation.id,
-    `item:${item!.id}`,
-  )) as { attemptId: string };
-  const trace = (await store.getPluginState("model-evidence", conversation.id, link.attemptId)) as {
-    request: ModelRequest;
-  };
-  expect(auxiliaryPrompt(trace.request)).toBe("first effective prompt");
-  expect((await store.listModelUsage(conversation.id)).map((row) => row.attempts)).toEqual([2]);
-});
-
-it("isolates native capture for concurrent attempts sharing the same request object", async () => {
-  const store = new InMemoryStore(counterIdGenerator(), fixedClock());
-  let index = 0;
-  const base: ModelProvider = new FakeProvider([]);
-  const provider: ModelProvider = {
-    provider: base.provider,
-    capabilities: (model) => base.capabilities(model),
-    validateConfig: (config) => base.validateConfig(config),
-    listModels: () => base.listModels(),
-    async *stream(_request, _signal, context) {
-      const attempt = ++index;
-      await Promise.resolve();
-      await context.captureRequest?.({
-        messages: [{ role: "user", content: `native-${attempt}` }],
-      });
-      yield* textStep(`answer-${attempt}`);
-    },
-  };
-  const middleware: ModelMiddleware = {
-    id: "concurrent-attempts",
-    async *wrap(request, _context, next) {
-      const collect = async () => {
-        const events: ModelStreamEvent[] = [];
-        for await (const event of next(request)) events.push(event);
-        return events;
-      };
-      const [first] = await Promise.all([collect(), collect()]);
-      yield* first;
-    },
-  };
-  const engine = new Engine(
-    store,
-    new PluginHost([
-      { id: "fake", providers: () => [provider], modelMiddleware: () => [middleware] },
-    ]),
-    testConfigResolver(),
-    unusedCodeEvaluator,
-    async () => true,
-  );
-  const conversation = await store.createConversation(newConversationInput(CONFIG));
-  await engine.deliver(conversation.id, userInput("go"));
-  await engine.whenIdle(conversation.id);
-  const item = (await store.listActiveItems(conversation.id)).find(
-    (candidate) => candidate.type === "message" && candidate.role === "assistant",
-  );
-  const link = (await store.getPluginState(
-    "model-evidence",
-    conversation.id,
-    `item:${item!.id}`,
-  )) as { attemptId: string };
-  const trace = (await store.getPluginState("model-evidence", conversation.id, link.attemptId)) as {
-    nativeRequest: unknown;
-  };
-  expect(trace.nativeRequest).toEqual({ messages: [{ role: "user", content: "native-1" }] });
-  expect((await store.listModelUsage(conversation.id)).map((row) => row.attempts)).toEqual([2]);
 });
 
 it("opens a fresh window and appends only the data a plugin carries across compaction", async () => {

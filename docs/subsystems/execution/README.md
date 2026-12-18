@@ -349,7 +349,9 @@ substrate's `.harness/<conversation>/outputs` store and returns a bounded model-
 facing view plus its path. A tool result can set `preserveModelView` to keep
 the producer's selection: a requested file window or image, an already-truncated
 `eval` result, or a process peek's tail. Other peeks, including subagent peeks,
-still use the generic limit.
+still use the generic limit. Without the output plugin or without execution
+storage, direct results use the core limit of 10,000 characters per text
+block. Nested calls return the original result to the guest.
 
 Streaming processes use the same store when they move
 to the background. Output files are auto-gitignored and remain inspectable by the

@@ -17,6 +17,7 @@ export function prepareItemBatch(inputs: readonly ItemAppend[], ids: IdGenerator
         throw new Error("mixed conversation batch");
       const id = itemIds[i]!;
       batch.push({
+        ...(input.type === "context" && { inherit: true }),
         ...(input.type === "compaction" ? { ...input, windowStart: batch[0]?.id ?? id } : input),
         id,
         ...(group && { group }),

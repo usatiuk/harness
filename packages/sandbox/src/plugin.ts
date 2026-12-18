@@ -6,7 +6,7 @@ import {
   type PluginDefinition,
   type ServiceProvider,
 } from "@harness/protocol";
-import { executionServiceOf, LocalExecutionContext } from "@harness/execution";
+import { executionServiceOf, LocalExecutionContext, prepareExecution } from "@harness/execution";
 import { sandboxConfigSchema, type SandboxBackend } from "./config.ts";
 import { DockerExecutionContext } from "./docker.ts";
 import { dockerInventory, controlDockerWorkspace } from "./docker-inventory.ts";
@@ -49,12 +49,15 @@ function definition(
                 ? execution.sandboxInstructions()
                 : "Sandbox backend: none.";
           if (previous?.type === "context" && textOf(previous.content) === text) return [];
-          return [{ type: "context", key: "sandbox", content: [{ type: "text", text }] }];
+          return [
+            { type: "context", key: "sandbox", inherit: false, content: [{ type: "text", text }] },
+          ];
         },
         services: (): ServiceProvider[] => [
           {
             key: "execution",
             scope: "workspace",
+            prepare: prepareExecution,
             for: (conversation: Conversation) => {
               const config = sandboxConfigSchema.parse(
                 conversation.config.plugins?.["sandbox"] ?? {},

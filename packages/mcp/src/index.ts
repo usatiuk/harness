@@ -625,7 +625,9 @@ export class McpRuntime {
               ? `Available MCP servers: ${servers.join(", ")}. Search tool names and descriptions using these server names together with task keywords.`
               : "No MCP servers are available to this conversation.";
             if (previous?.type === "context" && textOf(previous.content) === text) return [];
-            return [{ type: "context", key: "mcp", content: [{ type: "text", text }] }];
+            return [
+              { type: "context", key: "mcp", inherit: false, content: [{ type: "text", text }] },
+            ];
           },
           toolMiddleware: () => [
             {
