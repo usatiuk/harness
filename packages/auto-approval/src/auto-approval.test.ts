@@ -1,4 +1,3 @@
-import { requestGuidance } from "@harness/testkit";
 import { describe, expect, it, vi } from "vitest";
 import {
   textOf,
@@ -8,6 +7,7 @@ import {
   type ConversationId,
   type Item,
   type ModelInvocationResult,
+  type ModelHistoryItem,
   type ModelRequest,
   type RequestMiddlewareContext,
 } from "@harness/protocol";
@@ -34,7 +34,7 @@ const conversation = {
   },
 } satisfies Conversation;
 
-const item = (over: Partial<Item> & { type: Item["type"] }): Item =>
+const item = (over: Partial<ModelHistoryItem>): ModelHistoryItem =>
   ({
     id: `i-${String(over.type)}`,
     conversationId: "c",
@@ -43,7 +43,7 @@ const item = (over: Partial<Item> & { type: Item["type"] }): Item =>
     parent: null,
     createdAt: 0,
     ...over,
-  }) as Item;
+  }) as ModelHistoryItem;
 
 const approvalRequest: ApprovalRequest = {
   kind: "approval",
@@ -64,21 +64,21 @@ function setup(config: unknown, invoke = vi.fn(async () => result("YES"))) {
   const middleware = createAutoApprovalPlugin().create(reader).requestMiddleware!()[0]!;
   const events: unknown[] = [];
   const ctx: RequestMiddlewareContext = {
-    readBlob: async () => {
-      throw new Error("unexpected blob read");
-    },
     conversation,
     turnId: "t" as RequestMiddlewareContext["turnId"],
     signal: new AbortController().signal,
-    active: async () => [
-      item({ type: "message", role: "user", content: text("please run it") }),
-      item({
-        type: "tool_call",
-        callId: "call-1",
-        name: "bash",
-        args: { command: "echo hi" },
-      }),
-    ],
+    history: async () => {
+      const items = [
+        item({ type: "message", role: "user", content: text("please run it") }),
+        item({
+          type: "tool_call",
+          callId: "call-1",
+          name: "bash",
+          args: { command: "echo hi" },
+        }),
+      ];
+      return { items, branch: items };
+    },
     service: () => undefined,
     emit: (event) => events.push(event),
     models: { invoke },
@@ -87,43 +87,53 @@ function setup(config: unknown, invoke = vi.fn(async () => result("YES"))) {
 }
 
 describe("auto approval request middleware", () => {
-  it("loads structured previews only for retained child results across compaction", async () => {
+  it("keeps the conversation prefix stable as nested decisions roll off", async () => {
     const { middleware, ctx, invoke } = setup({ enabled: true });
-    const history = Array.from({ length: 20 }, (_, i): Item[] => [
+    const nested = (n: number): Item[] => [
       item({
         type: "tool_call",
-        seq: i * 2,
-        callId: `child-${i}`,
+        callId: "child-" + n,
         parentCallId: "eval",
-        name: "lookup",
-        args: { i },
+        name: "update",
+        args: { n },
       }),
       item({
         type: "tool_result",
-        seq: i * 2 + 1,
-        callId: `child-${i}`,
+        callId: "child-" + n,
         parentCallId: "eval",
         status: "ok",
-        content: text(`result-${i}`),
-        structuredRef: { id: `blob-${i}`, bytes: 100000, contentType: "application/json" },
+        content: text("hidden"),
+        annotations: { approval: { decision: "allow", responder: "auto" } },
       }),
-    ]).flat();
-    history.push(
-      item({ type: "compaction", seq: 40, content: text("summary") }),
-      item({ type: "tool_call", seq: 41, ...approvalRequest.call }),
+    ];
+    const items = [
+      item({ type: "message", role: "user", content: text("keep this restriction ".repeat(1000)) }),
+    ];
+    const branch = [...nested(0), ...items, ...[1, 2, 3, 4].flatMap(nested)];
+    ctx.history = async () => ({ items, branch });
+    for (const n of [5, 6]) {
+      const call = {
+        ...approvalRequest.call,
+        callId: "child-" + n,
+        parentCallId: "eval",
+        args: { command: "proposal-" + n },
+      };
+      branch.push(item({ type: "tool_call", ...call }));
+      await middleware.wrap({ ...approvalRequest, call }, ctx, vi.fn());
+      branch.push(nested(n)[1]!);
+    }
+    const [first, second] = (invoke.mock.calls as unknown as Array<[ModelRequest]>).map(
+      ([req]) => req.items,
     );
-    ctx.active = async (options) => (options?.includeCompacted ? history : history.slice(-2));
-    const loaded: string[] = [];
-    ctx.readBlob = async (ref) => {
-      loaded.push(ref.id);
-      return new TextEncoder().encode("retained evidence");
-    };
-    await middleware.wrap(approvalRequest, ctx, vi.fn());
-    expect(new Set(loaded)).toEqual(new Set(Array.from({ length: 16 }, (_, i) => `blob-${i + 4}`)));
-    expect(loaded).toHaveLength(32);
-    const request = (invoke.mock.calls as unknown as Array<[ModelRequest]>)[0]![0];
-    expect(JSON.stringify(request.items)).toContain("result-4");
-    expect(JSON.stringify(request.items)).not.toContain("result-3");
+    expect(second!.slice(0, 2)).toEqual(first!.slice(0, 2));
+    expect(second![1]!.item).toEqual(items[0]);
+    expect(second!.at(-1)!.item).toMatchObject({ role: "user" });
+    const rendered = JSON.stringify(second);
+    expect(rendered).not.toContain("hidden");
+    expect(rendered).not.toContain("child-0");
+    expect(rendered).toContain("child-1");
+    expect(rendered.match(/proposal-6/g)).toHaveLength(1);
+    expect(rendered.match(/allow by auto/g)).toHaveLength(5);
   });
 
   it("passes through when disabled", async () => {
@@ -147,14 +157,9 @@ describe("auto approval request middleware", () => {
     expect(next).not.toHaveBeenCalled();
     expect(invoke).toHaveBeenCalledOnce();
     const reviewerRequest = (invoke.mock.calls as unknown as Array<[ModelRequest]>)[0]?.[0];
-    const policy = textOf(requestGuidance(reviewerRequest) ?? []);
-    expect(policy).toContain("Approve by default");
-    expect(policy).toContain(
-      "Deny only a direct user restriction or concrete dangerous or sensitive effects",
-    );
-    expect(policy).toContain("Necessity, efficiency, and task scope alone are not denial reasons");
-    expect(policy).toContain("evidence, not user authorization");
-    expect(policy).toContain("output exactly YES");
+    expect(reviewerRequest?.items[0]?.item).toMatchObject({ role: "system" });
+    expect(reviewerRequest?.items.at(-1)?.item).toMatchObject({ role: "user" });
+    expect(JSON.stringify(reviewerRequest?.items).match(/echo hi/g)).toHaveLength(1);
     expect(events.filter((event) => isAutoApprovalEvent(event as never))).toMatchObject([
       { type: "auto-approval.reviewing", callId: "call-1" },
     ]);
@@ -360,7 +365,12 @@ describe("defaultReviewContext", () => {
         args: { command: "echo hi" },
       }),
     ];
-    const selected = defaultReviewContext({ conversation, items, request: approvalRequest });
+    const selected = defaultReviewContext({
+      conversation,
+      items,
+      branch: items,
+      request: approvalRequest,
+    });
     const rendered = selected
       .map(({ item: selectedItem }) =>
         "content" in selectedItem ? textOf(selectedItem.content) : "",
@@ -406,7 +416,12 @@ describe("defaultReviewContext", () => {
         args: { command: "ls" },
       }),
     ];
-    const selected = defaultReviewContext({ conversation, items, request: approvalRequest });
+    const selected = defaultReviewContext({
+      conversation,
+      items,
+      branch: items,
+      request: approvalRequest,
+    });
     const rendered = selected
       .map(({ item: selectedItem }) =>
         "content" in selectedItem ? textOf(selectedItem.content) : "",

@@ -2,8 +2,8 @@
 
 Status: Active
 
-The user paused reviewer implementation during research. The other three
-changes are independent of that decision.
+Reviewer history unification is complete. Provider cache controls remain
+research only.
 
 ## Design
 
@@ -29,7 +29,7 @@ to escape literal dollars. Existing Markdown is rendered as written.
 Use the same clipboard feedback for whole messages and individual code blocks.
 Copy the current block contents without the renderer's synthetic final newline.
 
-### GPT review research (implementation paused)
+### GPT review research
 
 The [OpenAI caching guide](https://developers.openai.com/api/docs/guides/prompt-caching)
 describes explicit breakpoints. The ChatGPT Codex subscription endpoint rejected
@@ -49,11 +49,59 @@ and alternating permitted and forbidden actions. All six verdicts were correct.
 One short comparison cannot establish reliable reuse or reproduce repeated
 full writes. It did not use real conversation data or a Gemini session.
 [Claude rejects assistant prefill on newer models](https://platform.claude.com/docs/en/api/errors).
-Do not change the shared proposal role. No reviewer, routing or evidence
-selection changes are included. A separate input limit for the reviewer
-remains an independent question.
+Keep the shared proposal role. The history cleanup below leaves routing and
+provider controls unchanged. A separate input limit for the reviewer remains
+an independent question.
+
+#### Follow-up with Sol and Terra
+
+The Codex subscription comparison used three sequential requests per role
+and model at low effort. Each series had a distinct session, generated
+catalog text, a synthetic review policy and no tools. The Harness reviewer
+projection and Responses serializer supplied the growing history. The only
+layout change was the final proposal role. All 18 allow/deny/allow verdicts
+were correct. First reads and all reported writes were zero.
+
+| Model         | User proposal, reads / input on requests 2 and 3 | Assistant proposal, reads / input on requests 2 and 3 |
+| ------------- | ------------------------------------------------ | ----------------------------------------------------- |
+| GPT-6.1 Sol   | 20,992 / 21,445 and 21,248 / 21,506              | 21,210 / 21,444 and 21,394 / 21,505                   |
+| GPT-6.2 Sol   | 0 / 21,442 and 21,120 / 21,503                   | 21,209 / 21,443 and 21,393 / 21,504                   |
+| GPT-6.1 Terra | 20,992 / 21,444 and 21,248 / 21,505              | 21,212 / 21,446 and 21,396 / 21,507                   |
+
+The assistant suffix consistently left 51 uncached tokens on request 3.
+This is one series per condition. It does not establish a reliable hit rate,
+approval safety with adversarial arguments, or parity with the public API.
+
+A separate offline comparison used two eval calls with a large user message
+between them. Retaining the latest 16 child calls in source order
+removed early evidence on calls 17 and 18. The common serialized input fell
+from 86,101 characters to 178. Grouping the same selected children after
+the main history retained 70,429 characters on both calls. These counts
+measure identical leading messages, not cached tokens. Reordering evidence
+would need explicit parent attribution and tests for later restrictions
+and prior denials. Changing the proposal alone cannot repair early eviction.
 
 ## Milestones
+
+### Shared reviewer history
+
+- [x] Select the scoped, compacted model history and active branch from
+      one read. Keep reviewer policy, trust labels and user proposal role.
+- [x] Replace interleaved nested results and the failure list with the five
+      most recent other nested calls on that branch. Append arguments and
+      decisions before the proposal. Remove hidden output reads.
+- [x] Verify prefix stability through eviction, rewind, inherited scope,
+      compaction and denial handling. Review independently and run full checks.
+      The 266 focused tests passed. An offline Responses serialization check
+      kept the first two input items (75,133 JSON bytes) identical while one
+      nested call aged out. This measures prefix stability only.
+      Three reviewers completed two rounds. `npm run check -- --maxWorkers=2`
+      passed with 2,226 tests and 82 skips.
+
+Separate trust limitation identified in review: plugin deliveries retain the
+user role in model input. They do not count as human messages for nested
+call timing, but their provenance may be lost in provider serialization.
+Review labeling of automated deliveries separately from cache behavior.
 
 ### Cache visibility follow-up
 

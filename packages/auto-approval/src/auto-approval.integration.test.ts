@@ -450,6 +450,77 @@ describe("auto approval integration", () => {
     }
   });
 
+  it("reviews the child's scoped history and distinguishes reused call IDs", async () => {
+    const { service, store, requests } = makeService("YES");
+    const parent = await createEnabledConversation(service);
+    await service.prepare(parent.id);
+    const turn = await store.createTurn(parent.id);
+    const base = { conversationId: parent.id, turnId: turn.id };
+    const history = await store.appendItems([
+      {
+        ...base,
+        type: "message",
+        role: "system",
+        content: [{ type: "text", text: "old parent role" }],
+      },
+      {
+        ...base,
+        type: "context",
+        key: "local",
+        inherit: false,
+        content: [{ type: "text", text: "parent roster" }],
+      },
+      {
+        ...base,
+        type: "context",
+        key: "project",
+        content: [{ type: "text", text: "shared guidance" }],
+      },
+      { ...base, type: "tool_call", callId: "eval-1", name: "eval", args: {} },
+      {
+        ...base,
+        type: "tool_call",
+        parentCallId: "eval-1",
+        callId: "call-1",
+        name: "echo",
+        args: { value: "previous" },
+      },
+      {
+        ...base,
+        type: "tool_result",
+        parentCallId: "eval-1",
+        callId: "call-1",
+        content: [],
+        status: "ok",
+        annotations: { approval: { decision: "allow", responder: "human" } },
+      },
+      { ...base, type: "tool_result", callId: "eval-1", content: [], status: "ok" },
+    ]);
+    await store.updateTurn(turn.id, "completed");
+    const child = await service.createConversation({
+      parentId: parent.id,
+      initialHead: history.at(-1)!.id,
+      overrides: { plugins: { "auto-approval": { enabled: true } } },
+    });
+    await service.send(child.id, "Do not repeat the earlier action");
+    await service.whenIdle(child.id);
+    for (const request of [requests[0]!, requests[1]!]) {
+      const body = JSON.stringify(request.items);
+      expect(body).toContain("shared guidance");
+      expect(body).not.toContain("parent roster");
+      expect(body).not.toContain("old parent role");
+    }
+    const review = requests[1]!.items.map(({ item }) =>
+      "content" in item ? textOf(item.content) : "",
+    );
+    const previous = review.at(-2)!;
+    expect(previous).toContain(`${parent.id}/call-1`);
+    expect(previous).toContain(`${parent.id}/eval-1`);
+    expect(previous).toContain("before latest user message");
+    expect(previous).toContain("human");
+    expect(review.at(-1)).toContain(`${child.id}/call-1`);
+  });
+
   it("routes the reviewer invocation through model middleware", async () => {
     const observed: { hasTools: boolean; missingMeta: unknown }[] = [];
     const middleware: ModelMiddleware = {

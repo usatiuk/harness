@@ -84,15 +84,17 @@ Code-mode descendants stay in canonical history but are omitted from the main
 agent and compactor windows. Outer source and explicitly selected output remain
 ordinary tool pairs; structured payloads and full-output references are not
 automatically sent. Opaque provider payloads are attached to selected items as
-before. Auto-approval owns its projection of the same active chain:
-ordinary current-window context, the most recent sixteen nested calls, and up to
-sixteen failed nested call/result pairs across the active chain. This bound is
-independent of main compaction. Caught failures remain inspectable after main
-compaction. Rewind removes abandoned evidence naturally. Auto-approval bounds
-arguments and results, correlates ids/parents, and reads bounded head/tail
-previews of spilled structured data without duplicating durable state. Generic
-request middleware receives compacted history by default; auto-approval explicitly
-requests the whole active branch before selecting its bounded evidence.
+before. Auto-approval uses the same scoped, compacted history selection at
+review time. It omits reasoning, labels guidance as evidence, bounds past
+tool text and sends the current proposal once as a final user message.
+
+Immediately before the proposal it appends the last five other nested calls
+in call order on the active branch, even across a fold. Each includes bounded
+arguments, conversation-qualified call and parent IDs and any approval decision
+and reason. Calls before the latest user message are marked. This keeps eviction
+out of the ordinary history prefix. Older denials age out with their calls.
+Rewind drops abandoned calls. Guest result bodies and structured blobs stay
+out of this appendix.
 
 ## Global and hierarchical project instructions
 

@@ -1306,7 +1306,9 @@ delays, or a nearby condition that does not prove completion.
   ordering, no inference on stop or attach, and exactly one copy of each input
   in the next model request.
   Native callback globals are absent from the guest. Service checks preserve
-  caught denial evidence and bounded spilled structured previews. Windows native
+  recent caught denials across compaction and exclude private spilled results.
+  Auto-approval tests cover prefix stability during nested call eviction, child
+  scope, reused call IDs and the timing of prior approvals. Windows native
   code-only qualification uses bundled Node/server/worker/WASM from a temporary
   cwd outside the checkout, excludes system Node, reviews actual PowerShell
   children, and reopens nested allowed/denied history. Other desktop platforms

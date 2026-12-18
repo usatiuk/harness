@@ -774,7 +774,7 @@ describe("Engine — turn cycle", () => {
     ).toEqual([]);
   });
 
-  it("keeps generic request history compacted by default and follows rewind when including older items", async () => {
+  it("selects model history and the matching active branch after compaction and rewind", async () => {
     const snapshots: { current: readonly Item[]; full: readonly Item[] }[] = [];
     const { store, engine } = setup(
       [
@@ -797,10 +797,8 @@ describe("Engine — turn cycle", () => {
           {
             id: "inspect",
             wrap: async (_request, ctx) => {
-              snapshots.push({
-                current: await ctx.active(),
-                full: await ctx.active({ includeCompacted: true }),
-              });
+              const { items, branch } = await ctx.history();
+              snapshots.push({ current: items, full: branch });
               return {};
             },
           },

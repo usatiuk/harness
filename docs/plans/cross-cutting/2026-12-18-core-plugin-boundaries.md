@@ -67,7 +67,7 @@ math guidance independent of optional plugins. Workspace identity currently
 drives boundary detection even without plugins, so moving its prompt alone
 does not justify a new plugin.
 
-After the context change, agent and compactor should still use the same
-selection function. Reviewer adoption is a separate, paused change. Do not
-replay plugin hooks during review or promote agent guidance to reviewer
-instructions. Run focused regressions and `npm run check` before shipping.
+Agent and compactor use the same selection function. The separate
+[reviewer history follow-up](2026-12-17-reconnect-review-cache-and-markdown.md#shared-reviewer-history)
+shares that selection without replaying plugin hooks or promoting agent
+guidance to reviewer instructions.

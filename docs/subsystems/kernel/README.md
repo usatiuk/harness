@@ -141,9 +141,9 @@ Tool middleware owns execution-time transformation, approval, output handling,
 and context staging. Model middleware sees every model call, including agent,
 compaction, subagent, and auto-approval calls. Request middleware wraps correlated
 host interactions such as approval and may short-circuit before the UI transport.
-Their `active()` capability returns the compacted active branch by default;
-`active({includeCompacted: true})` includes earlier items on that branch. Request
-owners choose any additional selection, including auto-approval's bounded evidence.
+Request middleware receives the current agent-visible items and their active
+branch from one `history()` read. This uses the agent's compaction, inheritance
+and item selection rules at interaction time. It does not replay context hooks.
 
 Generic request options may specify a positive finite `timeoutMs`, bounded by
 Node's timer range. The pending-request owner starts the timer after request

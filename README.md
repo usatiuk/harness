@@ -595,7 +595,8 @@ direct calls run exclusively in batch order. A scheduled wait starts after the b
 Only explicit `emit`, `emitContent`, and the returned JSON reach the
 main agent. Nested calls return their data to JavaScript before file previews are
 applied; large text returned by eval uses the ordinary output preview and file.
-Nested calls remain visible in history and approval review. Completed
+Nested calls remain visible in history. Auto-approval sees the five most
+recent other nested calls and their available approval decisions. Completed
 effects and emitted output survive later failures; scripts never replay or roll
 back automatically. Each invocation uses a fresh bounded QuickJS worker without
 ambient filesystem, network, imports, process, or credentials. Await all work;

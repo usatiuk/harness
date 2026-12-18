@@ -127,6 +127,10 @@ function scopedWindow(active: Item[]): Item[] {
   ];
 }
 
+function modelHistory(active: Item[]) {
+  return active.map(modelHistoryItem).filter((item) => item !== undefined);
+}
+
 function workspaceKey(active: Item[]): string | undefined {
   return active.findLast(
     (item): item is Extract<Item, { type: "context" }> =>
@@ -2191,14 +2195,10 @@ export class Engine {
       conversation,
       turnId,
       signal,
-      active: async (options) => {
-        const items = await this.store.listActiveItems(conversation.id);
-        return options?.includeCompacted ? items : compactedWindow(items);
+      history: async () => {
+        const branch = await this.store.listActiveItems(conversation.id);
+        return { items: modelHistory(scopedWindow(compactedWindow(branch))), branch };
       },
-      readBlob: (
-        ref: import("@harness/protocol").OutputRef,
-        range: import("@harness/protocol").ByteRange,
-      ) => this.store.getBlob(ref, range),
       service: (key: string) => this.#service(runtime, key),
       emit: (event: PluginEvent) => {
         if (
@@ -2885,7 +2885,7 @@ export class Engine {
     tools: ToolSchema[],
     active: Item[],
   ): Promise<NewContextBuild> {
-    const items = active.map(modelHistoryItem).filter((item) => item !== undefined);
+    const items = modelHistory(active);
     const payloadList = await this.store.getProviderPayloads(items.map((i) => i.id));
     const payloads = new Map(payloadList.map((p) => [p.itemId, p]));
     return {

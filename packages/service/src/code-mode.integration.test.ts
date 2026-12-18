@@ -1406,8 +1406,9 @@ describe("recorded code-mode execution", () => {
     const reviewer = JSON.stringify(fixture.requests[4]);
     expect(reviewer).toContain("not authorized");
     expect(reviewer).toContain("prior approval denial");
-    expect(reviewer).toContain("parent call: outer");
-    expect(reviewer).toContain("retained lookup fact");
+    expect(reviewer).toContain(`${fixture.conversation.id}/outer`);
+    expect(reviewer).not.toContain("retained lookup fact");
+    expect(reviewer).toContain("Task continues");
   });
 
   it("resumes actual human approvals for allow and deny and stops admission after cancellation", async () => {
@@ -1668,7 +1669,7 @@ describe("recorded code-mode execution", () => {
     );
   });
 
-  it("gives reviewers bounded structured evidence from spilled results", async () => {
+  it("reviews the proposed arguments without copying private spilled results", async () => {
     const lookup: Tool = {
       name: "lookup",
       description: "lookup",
@@ -1700,10 +1701,13 @@ describe("recorded code-mode execution", () => {
       },
     );
     await fixture.run();
-    const review = JSON.stringify(fixture.requests[1]);
-    expect(review).toContain("authorizedId");
-    expect(review).toContain("end evidence");
-    expect(review).toContain("structured JSON preview");
+    const request = fixture.requests[1]!;
+    const proposal = request.items.at(-1)!.item;
+    expect(proposal).toMatchObject({ type: "message", role: "user" });
+    expect("content" in proposal && textOf(proposal.content)).toMatch(/"id":\s*42\b/);
+    const review = JSON.stringify(request);
+    expect(review).not.toContain("end evidence");
+    expect(review).not.toContain("lookup complete");
     expect(review.length).toBeLessThan(15000);
   });
 
