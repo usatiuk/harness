@@ -86,14 +86,17 @@ ordinary tool pairs; structured payloads and full-output references are not
 automatically sent. Opaque provider payloads are attached to selected items as
 before. Auto-approval uses the same scoped, compacted history selection at
 review time. It omits reasoning and labels guidance as evidence. All direct
-calls stay in order, including the one under review. Denied calls show the
-denial reason in place of result text. For arguments, result text and denial
-reasons longer than 1,000 characters, the reviewer keeps the first 700 and
-last 300 characters. The final user message identifies the proposed call and
-supplies its full arguments.
+calls stay in order, including the one under review. The reviewer receives
+full recorded arguments and the same result blocks as the main model, including
+images and any output limits or spill references already applied. Denial reasons
+accompany the result. The final review request identifies the recorded call by
+conversation and call ID. Arguments come from that record alone, including
+fields consumed by middleware before approval.
+Reviewing a window containing images requires an image-capable reviewer.
 
-Immediately before the proposal it appends the last five other nested calls
-in call order on the active branch, even across a fold. Each includes bounded
+After the shared history the reviewer sees up to five other recent nested calls
+in call order from that same scoped window, followed by the target call if
+it is nested. Each includes full
 arguments, conversation-qualified call and parent IDs and any approval decision
 and reason. Calls before the latest user message are marked. This keeps eviction
 out of the ordinary history prefix. Older denials age out with their calls.

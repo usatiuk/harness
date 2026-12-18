@@ -30,8 +30,8 @@ export interface RequestMiddlewareContext {
   conversation: Conversation;
   turnId: TurnId;
   signal: AbortSignal;
-  /** Current agent-visible history and its canonical active branch from the same read. */
-  history(): Promise<{ items: readonly ModelHistoryItem[]; branch: readonly Item[] }>;
+  /** Current agent-visible history and its underlying scoped window, including nested calls. */
+  history(): Promise<{ items: readonly ModelHistoryItem[]; window: readonly Item[] }>;
   service(key: string): unknown;
   /** Emit ephemeral progress for this interaction; durable meaning belongs in the request owner. */
   emit(event: PluginEvent): void;

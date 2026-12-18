@@ -774,8 +774,8 @@ describe("Engine — turn cycle", () => {
     ).toEqual([]);
   });
 
-  it("selects model history and the matching active branch after compaction and rewind", async () => {
-    const snapshots: { current: readonly Item[]; full: readonly Item[] }[] = [];
+  it("selects model history and the matching window after compaction and rewind", async () => {
+    const snapshots: { items: readonly Item[]; window: readonly Item[] }[] = [];
     const { store, engine } = setup(
       [
         toolStep("first-request", "echo", {}),
@@ -797,8 +797,7 @@ describe("Engine — turn cycle", () => {
           {
             id: "inspect",
             wrap: async (_request, ctx) => {
-              const { items, branch } = await ctx.history();
-              snapshots.push({ current: items, full: branch });
+              snapshots.push(await ctx.history());
               return {};
             },
           },
@@ -829,28 +828,15 @@ describe("Engine — turn cycle", () => {
     await store.updateTurn(turn.id, "completed");
     await engine.deliver(conversation.id, userInput("inspect"));
     await engine.whenIdle(conversation.id);
-    expect(snapshots[0]!.current[0]!.id).toBe(secondFold.id);
-    expect(snapshots[0]!.full.map((item) => item.type)).toEqual([
-      "message",
-      "compaction",
-      "compaction",
-      "context",
-      "message",
-      "tool_call",
-    ]);
+    expect(snapshots[0]!.items[0]!.id).toBe(secondFold.id);
+    expect(snapshots[0]!.window[0]!.id).toBe(secondFold.id);
     await engine.rewind(conversation.id, firstFold.id);
     await engine.deliver(conversation.id, userInput("inspect selected branch"));
     await engine.whenIdle(conversation.id);
-    expect(snapshots[1]!.current[0]!.id).toBe(firstFold.id);
-    expect(snapshots[1]!.full.map((item) => item.type)).toEqual([
-      "message",
-      "compaction",
-      "context",
-      "message",
-      "tool_call",
-    ]);
-    expect(snapshots[1]!.full.some((item) => item.id === secondFold.id)).toBe(false);
-    expect(JSON.stringify(snapshots[1]!.full)).not.toContain("first-request");
+    expect(snapshots[1]!.items[0]!.id).toBe(firstFold.id);
+    expect(snapshots[1]!.window[0]!.id).toBe(firstFold.id);
+    expect(snapshots[1]!.window.some((item) => item.id === secondFold.id)).toBe(false);
+    expect(JSON.stringify(snapshots[1])).not.toContain("first-request");
   });
 
   it("records forced context-assembly teardown as cancellation without constructing services", async () => {

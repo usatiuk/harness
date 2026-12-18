@@ -1305,8 +1305,8 @@ delays, or a nearby condition that does not prove completion.
   message and a final cancellation notice. It checks interrupted tool-result
   ordering, no inference on stop or attach, and exactly one copy of each input
   in the next model request.
-  Native callback globals are absent from the guest. Service checks preserve
-  recent caught denials across compaction and exclude private spilled results.
+  Native callback globals are absent from the guest. Service checks exclude
+  pre-compaction nested calls and denials as well as private spilled results.
   Auto-approval tests cover prefix stability during nested call eviction, child
   scope, reused call IDs and the timing of prior approvals. Windows native
   code-only qualification uses bundled Node/server/worker/WASM from a temporary

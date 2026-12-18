@@ -596,7 +596,7 @@ Only explicit `emit`, `emitContent`, and the returned JSON reach the
 main agent. Nested calls return their data to JavaScript before file previews are
 applied; large text returned by eval uses the ordinary output preview and file.
 Nested calls remain visible in history. Auto-approval sees the five most
-recent other nested calls and their available approval decisions. Completed
+recent other nested calls in the current window and their approval decisions. Completed
 effects and emitted output survive later failures; scripts never replay or roll
 back automatically. Each invocation uses a fresh bounded QuickJS worker without
 ambient filesystem, network, imports, process, or credentials. Await all work;

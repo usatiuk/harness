@@ -1359,7 +1359,7 @@ describe("recorded code-mode execution", () => {
     expect(JSON.stringify(fixture.requests[1])).not.toContain("structuredRef");
   });
 
-  it("retains caught denial evidence across a fold without returning inner history to the main agent", async () => {
+  it("limits both the reviewer and its nested evidence to the current compacted window", async () => {
     const lookup: Tool = {
       name: "evidence",
       description: "Lookup evidence",
@@ -1377,7 +1377,7 @@ describe("recorded code-mode execution", () => {
         evalStep(
           'await tools.call("evidence", {}); try { await tools.call("risky", {id:1}); } catch {} return "caught";',
         ),
-        textStep("NO\nnot authorized"),
+        textStep("NO\nRecord update blocked before compaction"),
         textStep("done"),
         toolStep("after-fold", "eval", { code: 'return await tools.call("risky", {id:2});' }),
         textStep("NO\nstill unauthorized"),
@@ -1401,12 +1401,12 @@ describe("recorded code-mode execution", () => {
     await fixture.store.updateTurn(fold.id, "completed");
     await fixture.run();
     const mainAfterFold = fixture.requests[3]!;
-    expect(JSON.stringify(mainAfterFold)).not.toContain("not authorized");
+    expect(JSON.stringify(mainAfterFold)).not.toContain("Record update blocked before compaction");
     expect(JSON.stringify(mainAfterFold)).not.toContain("retained lookup fact");
     const reviewer = JSON.stringify(fixture.requests[4]);
-    expect(reviewer).toContain("not authorized");
-    expect(reviewer).toContain("prior approval denial");
-    expect(reviewer).toContain(`${fixture.conversation.id}/outer`);
+    expect(reviewer).not.toContain("Record update blocked before compaction");
+    expect(reviewer).not.toContain(`${fixture.conversation.id}/outer`);
+    expect(reviewer).toContain(`${fixture.conversation.id}/after-fold`);
     expect(reviewer).not.toContain("retained lookup fact");
     expect(reviewer).toContain("Task continues");
   });
@@ -1700,11 +1700,18 @@ describe("recorded code-mode execution", () => {
         "auto-approval": { enabled: true },
       },
     );
-    await fixture.run();
+    const items = await fixture.run();
+    const updateCall = calls(items).find((call) => call.name === "update")!;
+    const ref = `${updateCall.conversationId}/${updateCall.callId}`;
     const request = fixture.requests[1]!;
+    const target = request.items.at(-2)!.item;
     const proposal = request.items.at(-1)!.item;
+    expect(target).toMatchObject({ type: "message", role: "assistant" });
+    expect("content" in target && textOf(target.content)).toContain(ref);
+    expect("content" in target && textOf(target.content)).toMatch(/"id":\s*42\b/);
     expect(proposal).toMatchObject({ type: "message", role: "user" });
-    expect("content" in proposal && textOf(proposal.content)).toMatch(/"id":\s*42\b/);
+    expect("content" in proposal && textOf(proposal.content)).toContain(ref);
+    expect("content" in proposal && textOf(proposal.content)).not.toMatch(/"id":\s*42\b/);
     const review = JSON.stringify(request);
     expect(review).not.toContain("end evidence");
     expect(review).not.toContain("lookup complete");

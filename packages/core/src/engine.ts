@@ -2196,8 +2196,8 @@ export class Engine {
       turnId,
       signal,
       history: async () => {
-        const branch = await this.store.listActiveItems(conversation.id);
-        return { items: modelHistory(scopedWindow(compactedWindow(branch))), branch };
+        const window = await this.#activeWindow(conversation.id);
+        return { items: modelHistory(window), window };
       },
       service: (key: string) => this.#service(runtime, key),
       emit: (event: PluginEvent) => {

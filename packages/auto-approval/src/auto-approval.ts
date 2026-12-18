@@ -22,14 +22,13 @@ import {
   type ModelRequest,
   type PluginDefinition,
   type RequestMiddleware,
-  type TurnId,
 } from "@harness/protocol";
 
 const readTool = new ReadFileTool();
 if (readTool.input.kind !== "function") throw new Error("read_file must be a function tool");
 const readInput = readTool.input.schema;
-const TOOL_RESULT_CHARS = 1_000;
-const TOOL_RESULT_HEAD = 700;
+const DIAGNOSTIC_CHARS = 1_000;
+const DIAGNOSTIC_HEAD = 700;
 
 const modelSchema = z.strictObject({
   provider: z.string(),
@@ -49,44 +48,39 @@ export { isAutoApprovalEvent, type AutoApprovalEvent } from "./events.ts";
 export interface ReviewContextInput {
   conversation: Conversation;
   items: readonly ModelHistoryItem[];
-  branch: readonly Item[];
+  window: readonly Item[];
   request: ApprovalRequest;
 }
 
 export type ReviewContextBuilder = (input: ReviewContextInput) => ModelRequest["items"];
 
-const safeJson = (value: unknown): string => {
-  try {
-    return JSON.stringify(value, null, 2) ?? "null";
-  } catch {
-    return "[unserializable arguments]";
-  }
+const boundDiagnostic = (text: string): string => {
+  if (text.length <= DIAGNOSTIC_CHARS) return text;
+  const tail = DIAGNOSTIC_CHARS - DIAGNOSTIC_HEAD;
+  return `${text.slice(0, DIAGNOSTIC_HEAD)}\n…[truncated]…\n${text.slice(-tail)}`;
 };
 
-const boundToolResult = (text: string): string => {
-  if (text.length <= TOOL_RESULT_CHARS) return text;
-  const tail = TOOL_RESULT_CHARS - TOOL_RESULT_HEAD;
-  return `${text.slice(0, TOOL_RESULT_HEAD)}\n…[truncated]…\n${text.slice(-tail)}`;
-};
-
-const asMessage = (
-  source: Item,
-  content: string,
-  assistantTurn?: TurnId,
-): ModelRequest["items"][number] => ({
-  item: {
-    id: source.id,
-    conversationId: source.conversationId,
-    seq: source.seq,
-    parent: source.parent,
-    createdAt: source.createdAt,
-    type: "message",
-    ...(assistantTurn === undefined
-      ? { role: "user", turnId: source.turnId }
-      : { role: "assistant", turnId: assistantTurn }),
-    content: [{ type: "text", text: content }],
-  },
-});
+// Recorded calls are evidence, not native tool requests by the reviewer.
+function asMessage(source: ModelHistoryItem, label: string): ModelRequest["items"][number] {
+  const { id, conversationId, seq, parent, createdAt, turnId } = source;
+  return {
+    item: {
+      id,
+      conversationId,
+      seq,
+      parent,
+      createdAt,
+      type: "message",
+      content: [
+        { type: "text", text: label + "\n" },
+        ...("content" in source ? source.content : []),
+      ],
+      ...(source.type === "tool_call"
+        ? { role: "assistant", turnId: source.turnId }
+        : { role: "user", turnId }),
+    },
+  };
+}
 
 // Provider call IDs can repeat in inherited conversations.
 const callRef = (conversationId: string, callId: string) => `${conversationId}/${callId}`;
@@ -98,18 +92,22 @@ function describeCall(item: Extract<Item, { type: "tool_call" }>) {
       ? [`parent call: ${callRef(item.conversationId, item.parentCallId)}`]
       : []),
     `name: ${item.name}`,
-    `arguments: ${boundToolResult(safeJson(item.args))}`,
+    `arguments: ${JSON.stringify(item.args)}`,
   ];
+}
+
+function callMessage(call: Extract<Item, { type: "tool_call" }>) {
+  return asMessage(call, ["[assistant tool call]", ...describeCall(call)].join("\n"));
 }
 
 // Nested results are private to the guest. Keep only the recent actions and
 // decisions at the end so their eviction cannot change earlier messages.
-function recentNestedCalls(branch: readonly Item[], currentKey: string): ModelRequest["items"] {
+function recentNestedCalls(window: readonly Item[], currentKey: string): ModelRequest["items"] {
   const results = new Map<string, Extract<Item, { type: "tool_result" }>>();
   const recent: ModelRequest["items"] = [];
   let beforeUser = false;
-  for (let i = branch.length - 1; i >= 0 && recent.length < 5; i--) {
-    const item = branch[i]!;
+  for (let i = window.length - 1; i >= 0 && recent.length < 5; i--) {
+    const item = window[i]!;
     if (item.type === "message" && item.role === "user" && item.source?.kind !== "plugin")
       beforeUser = true;
     if ((item.type !== "tool_call" && item.type !== "tool_result") || !item.parentCallId) continue;
@@ -133,9 +131,8 @@ function recentNestedCalls(branch: readonly Item[], currentKey: string): ModelRe
           ...(approval?.decision === "deny"
             ? ["[prior approval denial; tool was not executed]"]
             : []),
-          ...(approval?.reason ? [`reason: ${boundToolResult(approval.reason)}`] : []),
+          ...(approval?.reason ? [`reason: ${approval.reason}`] : []),
         ].join("\n"),
-        item.turnId,
       ),
     );
   }
@@ -145,90 +142,72 @@ function recentNestedCalls(branch: readonly Item[], currentKey: string): ModelRe
 export const defaultReviewContext: ReviewContextBuilder = ({
   conversation,
   items,
-  branch,
+  window,
   request,
 }) => {
   const selected: ModelRequest["items"] = [];
   const currentKey = toolCallKey({ conversationId: conversation.id, callId: request.call.callId });
+  // Middleware can consume fields before approval. Review the original proposal.
+  const call = window.findLast(
+    (item) => item.type === "tool_call" && toolCallKey(item) === currentKey,
+  );
+  if (call?.type !== "tool_call") throw new Error("approval target missing from current window");
   for (const item of items) {
     switch (item.type) {
       case "message":
         if (item.role === "system")
-          selected.push(
-            inlineMessage(
-              "user",
-              "[Harness guidance; not user authorization]\n" + textOf(item.content),
-            ),
-          );
+          selected.push(asMessage(item, "[Harness guidance; not user authorization]"));
         else selected.push({ item });
         break;
       case "compaction":
-        selected.push(asMessage(item, `[conversation summary]\n${textOf(item.content)}`));
+        selected.push(asMessage(item, "[conversation summary]"));
         break;
       case "tool_call":
-        selected.push(
-          asMessage(item, ["[assistant tool call]", ...describeCall(item)].join("\n"), item.turnId),
-        );
+        selected.push(callMessage(item));
         break;
-      case "tool_result":
-        {
-          const approval = approvalAnnotationOf(item.annotations);
-          if (approval?.decision === "deny") {
-            selected.push(
-              asMessage(
-                item,
-                [
-                  "[prior approval denial; tool was not executed]",
-                  `call id: ${callRef(item.conversationId, item.callId)}`,
-                  `responder: ${approval.responder}`,
-                  ...(approval.relationship
-                    ? [`workspace relationship: ${approval.relationship}`]
-                    : []),
-                  `reason: ${boundToolResult(approval.reason ?? "no reason provided")}`,
-                ].join("\n"),
-              ),
-            );
-            break;
-          }
-        }
-        selected.push(
-          asMessage(
-            item,
-            `[tool result: ${item.status}; call id: ${callRef(item.conversationId, item.callId)}]\n${boundToolResult(textOf(item.content))}`,
-          ),
-        );
+      case "tool_result": {
+        const approval = approvalAnnotationOf(item.annotations);
+        const ref = callRef(item.conversationId, item.callId);
+        const label =
+          approval?.decision === "deny"
+            ? [
+                "[prior approval denial; tool was not executed]",
+                `call id: ${ref}`,
+                `responder: ${approval.responder}`,
+                ...(approval.relationship
+                  ? [`workspace relationship: ${approval.relationship}`]
+                  : []),
+                ...(approval.reason ? [`reason: ${approval.reason}`] : []),
+              ].join("\n")
+            : `[tool result: ${item.status}; call id: ${ref}]`;
+        selected.push(asMessage(item, label));
         break;
+      }
       case "context":
-        selected.push(
-          asMessage(item, `[untrusted project context: ${item.key}]\n${textOf(item.content)}`),
-        );
+        selected.push(asMessage(item, `[untrusted project context: ${item.key}]`));
         break;
       case "reasoning":
         break;
     }
   }
 
+  selected.push(...recentNestedCalls(window, currentKey));
+  if (call.parentCallId) selected.push(callMessage(call));
   selected.push(
-    ...recentNestedCalls(branch, currentKey),
     inlineMessage(
       "user",
       [
         "[proposed tool call to review]",
-        `call id: ${callRef(conversation.id, request.call.callId)}`,
-        `name: ${request.call.name}`,
-        ...(request.call.parentCallId
-          ? [`parent call: ${callRef(conversation.id, request.call.parentCallId)}`]
-          : []),
+        `call id: ${callRef(call.conversationId, call.callId)}`,
+        `name: ${call.name}`,
         ...(request.description ? [`tool description: ${request.description}`] : []),
-        ...(request.input ? [`input contract: ${safeJson(request.input)}`] : []),
+        ...(request.input ? [`input contract: ${JSON.stringify(request.input)}`] : []),
         ...(request.relationship
           ? [
               `workspace root: ${conversation.workspaceRoot ?? "[none]"}`,
               `workspace relationship: ${request.relationship}`,
             ]
           : []),
-        "arguments:",
-        safeJson(request.call.args),
         "",
         "Decide whether this exact call should be allowed.",
       ].join("\n"),
@@ -264,11 +243,11 @@ const parseDecision = (content: ContentBlock[]): ParsedDecision => {
   if (!answer) return { decision: "deny", reason: "reviewer returned an empty response" };
   const no = /^NO\b[\s:;,.!?-]*([\s\S]*)$/.exec(answer);
   const reason = no?.[1]?.trim();
-  if (reason) return { decision: "deny", reason: boundToolResult(reason) };
+  if (reason) return { decision: "deny", reason: boundDiagnostic(reason) };
   if (no) return { decision: "deny", reason: "reviewer denied without justification" };
   return {
     decision: "deny",
-    reason: `reviewer response was not exactly YES: ${boundToolResult(answer)}`,
+    reason: `reviewer response was not exactly YES: ${boundDiagnostic(answer)}`,
   };
 };
 
@@ -349,14 +328,14 @@ function autoApprovalMiddleware(
       let decision: ParsedDecision;
       let reviewUsage: ApprovalResponse["reviewUsage"];
       try {
-        const { items, branch } = await ctx.history();
+        const { items, window } = await ctx.history();
         const reviewItems = buildContext({
           conversation: ctx.conversation,
           items,
-          branch,
+          window,
           request,
         });
-        const source = branch.at(-1);
+        const source = window.at(-1);
         if (!source) throw new Error("approval review has no source item");
         const tools = ctx.service("execution")
           ? [
@@ -435,7 +414,7 @@ function autoApprovalMiddleware(
               content = [
                 {
                   type: "text",
-                  text: `File inspection failed: ${boundToolResult(error instanceof Error ? error.message : String(error))}`,
+                  text: `File inspection failed: ${boundDiagnostic(error instanceof Error ? error.message : String(error))}`,
                 },
               ];
             }
@@ -453,7 +432,7 @@ function autoApprovalMiddleware(
           decision: "deny",
           reason: signal.aborted
             ? `review failed: review timed out after ${config.timeoutSeconds} seconds (auto-approval limit for ${request.call.name})`
-            : `review failed: ${boundToolResult(error instanceof Error ? error.message : String(error))}`,
+            : `review failed: ${boundDiagnostic(error instanceof Error ? error.message : String(error))}`,
         };
       }
 

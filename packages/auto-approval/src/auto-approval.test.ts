@@ -77,7 +77,7 @@ function setup(config: unknown, invoke = vi.fn(async () => result("YES"))) {
           args: { command: "echo hi" },
         }),
       ];
-      return { items, branch: items };
+      return { items, window: items };
     },
     service: () => undefined,
     emit: (event) => events.push(event),
@@ -95,7 +95,7 @@ describe("auto approval request middleware", () => {
         callId: "child-" + n,
         parentCallId: "eval",
         name: "update",
-        args: { n },
+        args: { n, body: "x".repeat(2000) },
       }),
       item({
         type: "tool_result",
@@ -109,8 +109,8 @@ describe("auto approval request middleware", () => {
     const items = [
       item({ type: "message", role: "user", content: text("keep this restriction ".repeat(1000)) }),
     ];
-    const branch = [...nested(0), ...items, ...[1, 2, 3, 4].flatMap(nested)];
-    ctx.history = async () => ({ items, branch });
+    const window = [...nested(0), ...items, ...[1, 2, 3, 4].flatMap(nested)];
+    ctx.history = async () => ({ items, window });
     for (const n of [5, 6]) {
       const call = {
         ...approvalRequest.call,
@@ -118,9 +118,15 @@ describe("auto approval request middleware", () => {
         parentCallId: "eval",
         args: { command: "proposal-" + n },
       };
-      branch.push(item({ type: "tool_call", ...call }));
+      window.push(
+        item({
+          type: "tool_call",
+          ...call,
+          args: { ...call.args, justification: "publish release " + n },
+        }),
+      );
       await middleware.wrap({ ...approvalRequest, call }, ctx, vi.fn());
-      branch.push(nested(n)[1]!);
+      window.push(nested(n)[1]!);
     }
     const [first, second] = (invoke.mock.calls as unknown as Array<[ModelRequest]>).map(
       ([req]) => req.items,
@@ -132,7 +138,13 @@ describe("auto approval request middleware", () => {
     expect(rendered).not.toContain("hidden");
     expect(rendered).not.toContain("child-0");
     expect(rendered).toContain("child-1");
+    expect(rendered).toContain("x".repeat(2000));
     expect(rendered.match(/proposal-6/g)).toHaveLength(1);
+    const target = JSON.stringify(second!.at(-2));
+    expect(target).toContain("publish release 6");
+    expect(target).toContain("c/eval");
+    expect(target).toContain("c/child-6");
+    expect(JSON.stringify(second!.at(-1))).toContain("c/child-6");
     expect(rendered.match(/allow by auto/g)).toHaveLength(5);
   });
 
@@ -349,7 +361,7 @@ describe("inspection input boundary", () => {
 });
 
 describe("defaultReviewContext", () => {
-  it("keeps sibling review history stable and includes full arguments in the proposal", () => {
+  it("shares full direct calls across sibling reviews and identifies each target by ID", () => {
     const body = "a".repeat(5000) + "middle of write" + "b".repeat(5000);
     const write = { callId: "a", name: "write", args: { body } };
     const read = { callId: "b", name: "read", args: { path: "other.txt" } };
@@ -358,7 +370,7 @@ describe("defaultReviewContext", () => {
       defaultReviewContext({
         conversation,
         items,
-        branch: items,
+        window: items,
         request: { kind: "approval", call },
       });
     const a = review(write);
@@ -371,19 +383,29 @@ describe("defaultReviewContext", () => {
     expect(history).toHaveLength(2);
     expect(history[0]).toContain("c/a");
     expect(history[1]).toContain("c/b");
-    expect(JSON.stringify(b)).not.toContain("middle of write");
-    expect(JSON.stringify(a.at(-1))).toContain(body);
-    expect(JSON.stringify(b.at(-1))).toContain("other.txt");
+    expect(history[0]).toContain(body);
+    expect(history[1]).toContain("other.txt");
+    expect(JSON.stringify(a.at(-1))).toContain("c/a");
+    expect(JSON.stringify(b.at(-1))).toContain("c/b");
+    expect(JSON.stringify(a.at(-1))).not.toContain("middle of write");
   });
 
-  it("keeps conversational items and untrusted context, omits reasoning, and bounds tool output", () => {
-    const long = `${"h".repeat(800)}${"t".repeat(800)}`;
+  it("preserves model-facing tool output in order and omits reasoning", () => {
+    const output: ContentBlock[] = [
+      ...text("h".repeat(2000)),
+      {
+        type: "image",
+        mediaType: "image/png",
+        data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=",
+      },
+      ...text("full output saved in /work/result.txt"),
+    ];
     const items = [
       item({ type: "message", role: "user", content: text("do it") }),
       item({ type: "reasoning", content: text("secret thought") }),
       item({ type: "context", key: "agents", content: text("repo context") }),
       item({ type: "tool_call", callId: "old", name: "read", args: { path: "x" } }),
-      item({ type: "tool_result", callId: "old", status: "ok", content: text(long) }),
+      item({ type: "tool_result", callId: "old", status: "ok", content: output }),
       item({
         type: "tool_call",
         callId: "call-1",
@@ -394,7 +416,7 @@ describe("defaultReviewContext", () => {
     const selected = defaultReviewContext({
       conversation,
       items,
-      branch: items,
+      window: items,
       request: approvalRequest,
     });
     const rendered = selected
@@ -403,14 +425,11 @@ describe("defaultReviewContext", () => {
       )
       .join("\n");
     expect(rendered).toContain("do it");
-    expect(rendered).toContain("[assistant tool call]");
-    expect(rendered).toContain("[proposed tool call to review]");
-    expect(rendered).toContain("workspace root: /work");
-    expect(rendered).toContain("workspace relationship: unknown");
-    expect(rendered).toContain("…[truncated]…");
+    expect(rendered).toContain(conversation.workspaceRoot);
     expect(rendered).not.toContain("secret thought");
-    expect(rendered).toContain("[untrusted project context: agents]\nrepo context");
-    expect(rendered.length).toBeLessThan(long.length + 800);
+    expect(rendered).toContain("repo context");
+    const result = selected[3]!.item;
+    expect(result.type === "message" && result.content.slice(1)).toEqual(output);
   });
 
   it("keeps prior denial context but labels it as a non-executed approval opinion", () => {
@@ -435,17 +454,12 @@ describe("defaultReviewContext", () => {
           },
         },
       }),
-      item({
-        type: "tool_call",
-        callId: "call-1",
-        name: "bash",
-        args: { command: "ls" },
-      }),
+      item({ type: "tool_call", ...approvalRequest.call }),
     ];
     const selected = defaultReviewContext({
       conversation,
       items,
-      branch: items,
+      window: items,
       request: approvalRequest,
     });
     const rendered = selected
@@ -455,7 +469,7 @@ describe("defaultReviewContext", () => {
       .join("\n");
     expect(rendered).toContain("[prior approval denial; tool was not executed]");
     expect(rendered).toContain("It looked risky.");
-    expect(rendered).not.toContain("[tool result: error]");
+    expect(rendered).toContain("tool denied by auto-approval");
   });
 });
 
