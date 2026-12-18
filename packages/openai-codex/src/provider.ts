@@ -4,7 +4,7 @@ import {
   type OpenAIModelSpec,
   type OpenAIModelConfig,
 } from "@harness/openai-core";
-import type { ModelCallContext, ModelRequest } from "@harness/protocol";
+import type { ModelCallContext } from "@harness/protocol";
 import type { CodexAuth } from "./auth.ts";
 import { codexCredentials } from "./credentials.ts";
 
@@ -31,18 +31,6 @@ const CODEX_MODELS = OPENAI_MODELS.filter(
 }));
 
 class CodexResponsesProvider extends OpenAIResponsesProvider {
-  // The subscription transport rejects both explicit cache controls.
-  protected override buildParams(request: ModelRequest) {
-    if (!request.cacheMode && !request.items.some((entry) => entry.cacheBreakpoint))
-      return super.buildParams(request);
-    const compatible = { ...request };
-    delete compatible.cacheMode;
-    compatible.items = request.items.map((entry) =>
-      entry.cacheBreakpoint ? { ...entry, cacheBreakpoint: false } : entry,
-    );
-    return super.buildParams(compatible);
-  }
-
   protected override requestRouting({
     conversationId,
     rootConversationId = conversationId,

@@ -480,14 +480,10 @@ auxiliary calls. Keys remain stable across turns/resume; child conversations use
 their own IDs. They are routing/accounting hints, not authentication or guarantees
 of cache hits. Strict compatible backends must accept this standard OpenAI field.
 
-An auxiliary caller can set `cacheMode` and mark message endings with
-`cacheBreakpoint`. Responses and Chat Completions translate these to
-`prompt_cache_options` and `prompt_cache_breakpoint` on compatible routes.
-Codex omits both fields. Anthropic Messages uses `cache_control` within its
-four-block budget. Gemini Interactions has no equivalent inline control.
-Ordinary conversations retain their existing defaults. Compatible gateways
-are assumed to accept their API's fields. A rejection fails the review under
-the normal denial policy.
+Caching follows transport defaults. Anthropic Messages requests enable
+automatic caching with top-level `cache_control: { type: "ephemeral" }`.
+Use Messages for Claude on gateways such as OpenRouter. Responses and Chat
+Completions rely on implicit caching.
 
 Codex subscription requests send the root conversation ID in `prompt_cache_key` and `session-id`
 (ChatGPT cache affinity) and the current conversation ID in `thread-id`.

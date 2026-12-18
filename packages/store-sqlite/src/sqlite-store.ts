@@ -696,11 +696,11 @@ export class SqliteStore implements Store {
         created_at: build.createdAt,
         data: JSON.stringify({
           ...input,
-          items: input.items.map((entry) => {
-            if (!entry.fromLog) return entry;
-            const { item, payload, cacheBreakpoint } = entry;
-            return { itemId: item.id, payload, cacheBreakpoint };
-          }),
+          items: input.items.map((entry) =>
+            entry.fromLog
+              ? { itemId: entry.item.id, ...(entry.payload ? { payload: entry.payload } : {}) }
+              : entry,
+          ),
         }),
       })
       .execute();
@@ -715,7 +715,7 @@ export class SqliteStore implements Store {
       .executeTakeFirst();
     if (!row) return undefined;
     const stored = JSON.parse(row.data) as Omit<NewContextBuild, "items"> & {
-      items: (ContextItem | ({ itemId: ItemId } & Omit<ContextItem, "item" | "fromLog">))[];
+      items: (ContextItem | { itemId: ItemId; payload?: ProviderPayload })[];
     };
     const ids = stored.items.flatMap((entry) => ("itemId" in entry ? [entry.itemId] : []));
     const rows = ids.length
@@ -730,10 +730,9 @@ export class SqliteStore implements Store {
       ...stored,
       items: stored.items.map((entry) => {
         if ("item" in entry) return entry;
-        const { itemId, ...metadata } = entry;
-        const item = items.get(itemId);
-        if (!item) throw new Error(`missing model input item: ${itemId}`);
-        return { ...metadata, item, fromLog: true };
+        const item = items.get(entry.itemId);
+        if (!item) throw new Error(`missing model input item: ${entry.itemId}`);
+        return { item, fromLog: true, ...(entry.payload ? { payload: entry.payload } : {}) };
       }),
       id: row.id,
       createdAt: row.created_at,

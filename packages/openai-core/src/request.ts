@@ -14,13 +14,13 @@ type ChatTool = OpenAI.Chat.Completions.ChatCompletionTool;
 
 /**
  * The native assistant message the chat transport assembles per generation. The
- * SDK's assistant `content` is a wide union; the transport emits text, using
- * parts only for cache boundaries, and carries the untyped `reasoning_content` backends use for
+ * SDK's assistant `content` is a wide union; the transport always emits plaintext
+ * (`string | null`), carrying the untyped `reasoning_content` chat backends use for
  * plaintext chain-of-thought round-trip.
  */
 interface AssistantMessageWithReasoning {
   role: "assistant";
-  content: string | OpenAI.Chat.Completions.ChatCompletionContentPartText[] | null;
+  content: string | null;
   reasoning_content?: string;
   tool_calls?: OpenAI.Chat.Completions.ChatCompletionMessageToolCall[];
 }
@@ -35,11 +35,8 @@ const textOf = (content: ContentBlock[]): string =>
 
 const responseContent = (
   content: ContentBlock[],
-  mark = false,
-): string | OpenAI.Responses.ResponseInputContent[] => {
-  const hasImages = content.some((block) => block.type === "image");
-  if (!mark && !hasImages) return textOf(content);
-  const parts: OpenAI.Responses.ResponseInputContent[] = hasImages
+): string | OpenAI.Responses.ResponseInputContent[] =>
+  content.some((block) => block.type === "image")
     ? content.map((block) =>
         block.type === "text"
           ? { type: "input_text", text: block.text }
@@ -49,11 +46,7 @@ const responseContent = (
               detail: "auto",
             },
       )
-    : [{ type: "input_text", text: textOf(content) }];
-  const last = parts.at(-1);
-  if (mark && last) last.prompt_cache_breakpoint = { mode: "explicit" };
-  return parts;
-};
+    : textOf(content);
 
 const chatParts = (content: ContentBlock[]): OpenAI.Chat.Completions.ChatCompletionContentPart[] =>
   content.map((block) =>
@@ -61,28 +54,8 @@ const chatParts = (content: ContentBlock[]): OpenAI.Chat.Completions.ChatComplet
       ? { type: "text", text: block.text }
       : { type: "image_url", image_url: { url: `data:${block.mediaType};base64,${block.data}` } },
   );
-function chatContent(content: ContentBlock[], mark = false) {
-  if (!mark && !content.some((block) => block.type === "image")) return textOf(content);
-  const parts = chatParts(content);
-  const last = parts.at(-1);
-  if (mark && last) last.prompt_cache_breakpoint = { mode: "explicit" };
-  return parts;
-}
-
-function appendAssistantText(msg: AssistantMessageWithReasoning, text: string, mark = false) {
-  if (typeof msg.content === "string" || msg.content === null) {
-    if (!mark) {
-      msg.content = (msg.content ?? "") + text;
-      return;
-    }
-    msg.content = msg.content ? [{ type: "text", text: msg.content }] : [];
-  }
-  msg.content.push({
-    type: "text",
-    text,
-    ...(mark ? { prompt_cache_breakpoint: { mode: "explicit" } } : {}),
-  });
-}
+const chatContent = (content: ContentBlock[]) =>
+  content.some((block) => block.type === "image") ? chatParts(content) : textOf(content);
 
 /** One log item → one Responses input item, or `undefined` to omit it. */
 function toInputItem(
@@ -95,7 +68,6 @@ function toInputItem(
   freeformCallIds: ReadonlySet<string>,
   rawCallIds: ReadonlySet<string>,
   payload?: ProviderPayload,
-  mark = false,
 ): InputItem | undefined {
   switch (item.type) {
     case "message":
@@ -105,10 +77,7 @@ function toInputItem(
       }
       return {
         role: item.role === "system" ? systemRole : item.role,
-        content:
-          item.role === "assistant" && !mark
-            ? textOf(item.content)
-            : responseContent(item.content, mark),
+        content: item.role === "assistant" ? textOf(item.content) : responseContent(item.content),
         ...(item.role === "assistant" &&
         (item.phase === null || item.phase === "commentary" || item.phase === "final_answer")
           ? { phase: item.phase }
@@ -213,7 +182,7 @@ export function buildResponseParams(
   );
 
   const input: InputItem[] = [];
-  for (const { item, payload, cacheBreakpoint } of request.items) {
+  for (const { item, payload } of request.items) {
     const mapped = toInputItem(
       item,
       provider,
@@ -222,7 +191,6 @@ export function buildResponseParams(
       freeformCallIds,
       rawCallIds,
       payload,
-      cacheBreakpoint,
     );
     if (mapped) input.push(mapped);
   }
@@ -252,7 +220,6 @@ export function buildResponseParams(
     input,
     stream: true,
     store: false,
-    ...(request.cacheMode ? { prompt_cache_options: { mode: request.cacheMode } } : {}),
     ...(includeEncrypted ? { include: ["reasoning.encrypted_content" as const] } : {}),
     ...(reasoning ? { reasoning } : {}),
     ...(request.maxOutputTokens ? { max_output_tokens: request.maxOutputTokens } : {}),
@@ -334,7 +301,7 @@ export function buildChatParams(
     ),
   );
 
-  for (const { item, payload, cacheBreakpoint } of request.items) {
+  for (const { item, payload } of request.items) {
     if (item.type !== "tool_result" && item.type !== "context") flushDeferredResults();
     switch (item.type) {
       case "reasoning": {
@@ -357,20 +324,16 @@ export function buildChatParams(
           flushAssistant();
           if (messages.length)
             throw new Error("chat transport requires at most one system message at the start");
-          const text = textOf(item.content);
-          messages.push({
-            role: "system",
-            content: cacheBreakpoint
-              ? [{ type: "text", text, prompt_cache_breakpoint: { mode: "explicit" } }]
-              : text,
-          });
+          messages.push({ role: "system", content: textOf(item.content) });
           break;
         }
         if (item.role === "assistant") {
-          appendAssistantText(ensureAssistant(), textOf(item.content), cacheBreakpoint);
+          const text = textOf(item.content);
+          const msg = ensureAssistant();
+          msg.content = msg.content === null ? text : msg.content + text;
         } else {
           flushAssistant();
-          messages.push({ role: item.role, content: chatContent(item.content, cacheBreakpoint) });
+          messages.push({ role: item.role, content: chatContent(item.content) });
         }
         break;
       case "tool_call":
@@ -379,7 +342,9 @@ export function buildChatParams(
             const text = `Tool ${item.name}: ${String(item.args)}`;
             if (assistant?.tool_calls?.length) {
               // No assistant message may intervene between native calls and their results.
-              appendAssistantText(assistant, assistant.content === null ? text : "\n" + text);
+              assistant.content = [assistant.content, text]
+                .filter((part) => part !== null)
+                .join("\n");
             } else {
               flushAssistant();
               messages.push({ role: "assistant", content: text });
@@ -431,7 +396,6 @@ export function buildChatParams(
     messages,
     stream: true,
     stream_options: { include_usage: true },
-    ...(request.cacheMode ? { prompt_cache_options: { mode: request.cacheMode } } : {}),
     ...(request.maxOutputTokens ? { max_tokens: request.maxOutputTokens } : {}),
     ...(request.toolChoice ? { tool_choice: request.toolChoice } : {}),
     ...(tools.length > 0 ? { tools } : {}),

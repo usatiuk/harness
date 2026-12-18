@@ -231,11 +231,7 @@ export function modelHistory(history: readonly Item[]): ModelHistoryItem[] {
 export type ContextItem = (
   | { fromLog: true; item: ModelHistoryItem }
   | { fromLog?: never; item: ModelHistoryItem | InlineMessage }
-) & {
-  payload?: ProviderPayload;
-  /** End a reusable prefix here when supported by the provider. */
-  cacheBreakpoint?: boolean;
-};
+) & { payload?: ProviderPayload };
 
 export function getSystemMessage(items: ContextItem[]) {
   const item = items[0]?.item;
@@ -257,8 +253,6 @@ export function inlineMessage(
 
 export interface ModelRequest {
   items: ContextItem[];
-  /** Absent leaves the provider's default caching behavior unchanged. */
-  cacheMode?: "explicit" | "implicit";
   tools?: ToolSchema[];
   /** Provider-neutral tool selection; absent is equivalent to `auto`. */
   toolChoice?: "auto" | "none";

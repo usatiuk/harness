@@ -79,8 +79,7 @@ it("sends user and tool images through authenticated Codex Responses transport",
       {
         modelConfig: { provider: CODEX_PROVIDER, model: "gpt-6.2-sol" },
 
-        cacheMode: "explicit",
-        items: items.map((item) => ({ item, cacheBreakpoint: true })),
+        items: items.map((item) => ({ item })),
       },
       new AbortController().signal,
       { conversationId: base.conversationId, rootConversationId: "root" } as ModelCallContext,
@@ -91,8 +90,6 @@ it("sends user and tool images through authenticated Codex Responses transport",
     expect(requestHeaders.get("ChatGPT-Account-ID")).toBe("test-account");
     expect(requestHeaders.get("session-id")).toBe("root");
     expect(requestHeaders.get("thread-id")).toBe(base.conversationId);
-    expect(body).not.toHaveProperty("prompt_cache_options");
-    expect(JSON.stringify(body)).not.toContain("prompt_cache_breakpoint");
     const nativeImage = {
       type: "input_image",
       image_url: `data:${image.mediaType};base64,${image.data}`,

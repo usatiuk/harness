@@ -477,6 +477,36 @@ describe("auto approval integration", () => {
         content: [{ type: "text", text: "shared guidance" }],
       },
       { ...base, type: "tool_call", callId: "eval-1", name: "eval", args: {} },
+      { ...base, type: "plugin_data", plugin: "auto-approval", data: { breakpoint: "old" } },
+      {
+        ...base,
+        type: "tool_call",
+        parentCallId: "eval-1",
+        callId: "delayed",
+        name: "echo",
+        args: {},
+      },
+      {
+        ...base,
+        type: "plugin_data",
+        plugin: "auto-approval",
+        data: {
+          callId: "delayed",
+          question: "Review delayed call?",
+          verdict: "YES",
+        },
+      },
+      {
+        ...base,
+        type: "tool_result",
+        parentCallId: "eval-1",
+        callId: "delayed",
+        content: [{ type: "text", text: "guest-only payload" }],
+        status: "error",
+        annotations: {
+          approval: { decision: "deny", responder: "auto", reason: "review timed out" },
+        },
+      },
       {
         ...base,
         type: "tool_call",
@@ -513,11 +543,16 @@ describe("auto approval integration", () => {
     const review = requests[1]!.items.map(({ item }) =>
       "content" in item ? textOf(item.content) : "",
     );
-    const previous = review.at(-2)!;
-    expect(previous).toContain(`${parent.id}/call-1`);
-    expect(previous).toContain(`${parent.id}/eval-1`);
-    expect(previous).toContain("before latest user message");
-    expect(previous).toContain("human");
+    const previous = review.findIndex((text) => text.includes(`${parent.id}/call-1`));
+    const delayed = review.indexOf("Review delayed call?");
+    expect(delayed).toBeGreaterThan(0);
+    expect(review[delayed + 1]).toBe("YES");
+    expect(review[delayed + 2]).toContain("review timed out");
+    expect(review.join("")).not.toContain("guest-only payload");
+    expect(JSON.stringify(requests[0])).not.toContain("Review delayed call?");
+    expect(review[previous]).toContain(`${parent.id}/eval-1`);
+    expect(review[previous + 1]).toContain("human");
+    expect(review.indexOf("Do not repeat the earlier action")).toBeGreaterThan(previous + 1);
     expect(review.at(-1)).toContain(`${child.id}/call-1`);
   });
 

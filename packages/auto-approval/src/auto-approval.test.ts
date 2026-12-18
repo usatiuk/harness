@@ -63,11 +63,12 @@ function setup(config: unknown, invoke = vi.fn(async () => result("YES"))) {
   const reader: ConfigReader = { get: <C>() => Promise.resolve(config as C) };
   const middleware = createAutoApprovalPlugin().create(reader).requestMiddleware!()[0]!;
   const events: unknown[] = [];
+  const appendData = vi.fn(async () => {});
   const ctx: RequestMiddlewareContext = {
     conversation,
     turnId: "t" as RequestMiddlewareContext["turnId"],
     signal: new AbortController().signal,
-    appendData: vi.fn(async () => {}),
+    appendData,
     history: async () => [
       item({ type: "message", role: "user", content: text("please run it") }),
       item({
@@ -81,69 +82,43 @@ function setup(config: unknown, invoke = vi.fn(async () => result("YES"))) {
     emit: (event) => events.push(event),
     models: { invoke },
   };
-  return { middleware, ctx, events, invoke };
+  return { middleware, ctx, events, invoke, appendData };
 }
 
 describe("auto approval request middleware", () => {
-  it("keeps the conversation prefix stable as nested decisions roll off", async () => {
-    const { middleware, ctx, invoke } = setup({ enabled: true });
-    const nested = (n: number): Item[] => [
-      item({
-        type: "tool_call",
-        callId: "child-" + n,
-        parentCallId: "eval",
-        name: "update",
-        args: { n, body: "x".repeat(2000) },
-      }),
-      item({
-        type: "tool_result",
-        callId: "child-" + n,
-        parentCallId: "eval",
-        status: "ok",
-        content: text("hidden"),
-        annotations: { approval: { decision: "allow", responder: "auto" } },
-      }),
-    ];
-    const items = [
-      item({ type: "message", role: "user", content: text("keep this restriction ".repeat(1000)) }),
-    ];
-    const window = [...nested(0), ...items, ...[1, 2, 3, 4].flatMap(nested)];
-    ctx.history = async () => window;
-    for (const n of [5, 6]) {
-      const call = {
-        ...approvalRequest.call,
-        callId: "child-" + n,
-        parentCallId: "eval",
-        args: { command: "proposal-" + n },
-      };
-      window.push(
-        item({
-          type: "tool_call",
-          ...call,
-          args: { ...call.args, justification: "publish release " + n },
-        }),
-      );
-      await middleware.wrap({ ...approvalRequest, call }, ctx, vi.fn());
-      window.push(nested(n)[1]!);
-    }
-    const [first, second] = (invoke.mock.calls as unknown as Array<[ModelRequest]>).map(
-      ([req]) => req.items,
-    );
-    expect(second!.slice(0, 2)).toEqual(first!.slice(0, 2));
-    expect(second![1]!.item).toEqual(items[0]);
-    expect(second!.at(-1)!.item).toMatchObject({ role: "user" });
-    const rendered = JSON.stringify(second);
-    expect(rendered).not.toContain("hidden");
-    expect(rendered).not.toContain("child-0");
-    expect(rendered).toContain("child-1");
-    expect(rendered).toContain("x".repeat(2000));
-    expect(rendered.match(/proposal-6/g)).toHaveLength(1);
-    const target = JSON.stringify(second!.at(-2));
-    expect(target).toContain("publish release 6");
-    expect(target).toContain("c/eval");
-    expect(target).toContain("c/child-6");
-    expect(JSON.stringify(second!.at(-1))).toContain("c/child-6");
-    expect(rendered.match(/allow by auto/g)).toHaveLength(5);
+  it("replays parallel verdicts with their own questions in completion order", async () => {
+    const { middleware, ctx } = setup({ enabled: true });
+    const window: Item[] = [...(await ctx.history())];
+    const second = { ...approvalRequest.call, callId: "call-2", args: { command: "publish" } };
+    window.push(item({ type: "tool_call", ...second }));
+    ctx.history = async () => window.slice();
+    ctx.appendData = async (data) => {
+      window.push({
+        ...item({ type: "tool_call" }),
+        type: "plugin_data",
+        plugin: "auto-approval",
+        data,
+      } as Item);
+    };
+    let finish!: () => void;
+    const pending = new Promise<ModelInvocationResult>((resolve) => {
+      finish = () => resolve(result("YES"));
+    });
+    const invoke = vi.fn().mockReturnValueOnce(pending).mockResolvedValue(result("NO\nblocked"));
+    ctx.models.invoke = invoke;
+    const first = middleware.wrap(approvalRequest, ctx, vi.fn());
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce());
+    await middleware.wrap({ ...approvalRequest, call: second }, ctx, vi.fn());
+    finish();
+    await first;
+    const history = defaultReviewContext({ window, conversation, request: approvalRequest });
+    const replay = history
+      .slice(-5, -1)
+      .map(({ item }) => item.type === "message" && textOf(item.content));
+    expect(replay[0]).toContain("c/call-2");
+    expect(replay[1]).toBe("NO\nblocked");
+    expect(replay[2]).toContain("c/call-1");
+    expect(replay[3]).toBe("YES");
   });
 
   it("passes through when disabled", async () => {
@@ -221,6 +196,9 @@ describe("auto approval request middleware", () => {
       decision: "deny",
       reason: "reviewer response was not exactly YES: maybe",
     });
+    expect(malformed.appendData).toHaveBeenCalledWith(
+      expect.objectContaining({ verdict: "maybe" }),
+    );
 
     const failed = setup(
       { enabled: true },
@@ -231,6 +209,7 @@ describe("auto approval request middleware", () => {
     await expect(
       failed.middleware.wrap(approvalRequest, failed.ctx, vi.fn()),
     ).resolves.toMatchObject({ decision: "deny", reason: "review failed: offline" });
+    expect(failed.appendData).not.toHaveBeenCalled();
   });
 
   it("denies an unexpected reviewer tool call", async () => {
@@ -255,7 +234,7 @@ describe("auto approval request middleware", () => {
 });
 
 describe("inspection input boundary", () => {
-  it("rejects a verdict if the deadline expires while saving the boundary", async () => {
+  it("rejects a verdict if the deadline expires while saving the exchange", async () => {
     const deadline = new AbortController();
     const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
     try {

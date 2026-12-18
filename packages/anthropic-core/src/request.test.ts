@@ -29,60 +29,6 @@ const baseRequest = (items: ModelRequest["items"]): ModelRequest => ({
 });
 
 describe("buildMessages", () => {
-  it("counts automatic caching and marks a trailing image ahead of empty text", () => {
-    const request = baseRequest([
-      { ...inlineMessage("user", "old"), cacheBreakpoint: true },
-      {
-        item: item({
-          type: "message",
-          role: "assistant",
-          content: [{ type: "text", text: "call" }],
-        }),
-        cacheBreakpoint: true,
-      },
-      {
-        ...inlineMessage("user", [
-          { type: "image", mediaType: "image/png", data: "iVBORw0KGgo=" },
-          { type: "text", text: "" },
-        ]),
-        cacheBreakpoint: true,
-      },
-      inlineMessage("user", "proposal"),
-    ]);
-    const marker = { type: "ephemeral" };
-    const params = buildMessages({ ...request, cacheMode: "implicit" }, CONFIG, PROVIDER);
-    expect(params).toMatchObject({ cache_control: marker });
-    expect(params.messages[0]!.content).toEqual([{ type: "text", text: "old" }]);
-    expect(params.messages[1]!.content).toMatchObject([{ type: "text", cache_control: marker }]);
-    expect(params.messages[2]!.content).toMatchObject([
-      { type: "image", cache_control: marker },
-      { text: "" },
-      { text: "proposal" },
-    ]);
-    expect(JSON.stringify(params).match(/"cache_control"/g)).toHaveLength(4);
-    expect(
-      buildMessages(request, { ...CONFIG, extraBody: { cache_control: marker } }, PROVIDER),
-    ).toEqual(params);
-  });
-
-  it("keeps the system marker and latest three shared blocks inside merged messages", () => {
-    const request = baseRequest([
-      ...["a", "b", "c", "d"].map((text) => ({
-        ...inlineMessage("user", text),
-        cacheBreakpoint: true,
-      })),
-      inlineMessage("user", "proposal"),
-    ]);
-    const params = buildMessages({ ...request, cacheMode: "explicit" }, CONFIG, PROVIDER);
-    const marker = { type: "ephemeral" };
-    expect(params.system).toMatchObject([{ cache_control: marker }]);
-    expect(params.messages[0]!.content).toEqual([
-      { type: "text", text: "a" },
-      ...["b", "c", "d"].map((text) => ({ type: "text", text, cache_control: marker })),
-      { type: "text", text: "proposal" },
-    ]);
-  });
-
   it("declares provider-owned search and forwards toolChoice independently", () => {
     const request = { ...baseRequest([]), providerOptions: { webSearch: true } };
     const tool = { type: "web_search_20250305", name: "web_search" };
@@ -106,7 +52,7 @@ describe("buildMessages", () => {
     expect(params.messages).toEqual([
       {
         role: "user",
-        content: [{ type: "text", text: "compact now", cache_control: { type: "ephemeral" } }],
+        content: [{ type: "text", text: "compact now" }],
       },
     ]);
     expect(params.tool_choice).toEqual({ type: "none" });
@@ -248,9 +194,7 @@ describe("buildMessages", () => {
     expect(params.model).toBe(MODEL);
     expect(params.max_tokens).toBe(1000);
     expect(params.stream).toBe(true);
-    expect(params.system).toEqual([
-      { type: "text", text: "be nice", cache_control: { type: "ephemeral" } },
-    ]);
+    expect(params.system).toEqual([{ type: "text", text: "be nice" }]);
     expect(params.tools).toEqual([
       { name: "echo", description: "echoes", input_schema: { type: "object" } },
     ]);
@@ -271,7 +215,6 @@ describe("buildMessages", () => {
             type: "tool_result",
             tool_use_id: "call_1",
             content: "ok",
-            cache_control: { type: "ephemeral" },
           },
         ],
       },
@@ -301,7 +244,6 @@ describe("buildMessages", () => {
           tool_use_id: "c",
           content: "boom",
           is_error: true,
-          cache_control: { type: "ephemeral" },
         },
       ],
     });
@@ -333,7 +275,7 @@ describe("buildMessages", () => {
 
     expect(params.messages[1]?.content).toEqual([
       { type: "tool_result", tool_use_id: "c", content: "ok" },
-      { type: "text", text: "rules", cache_control: { type: "ephemeral" } },
+      { type: "text", text: "rules" },
     ]);
   });
 
@@ -368,7 +310,7 @@ describe("buildMessages", () => {
         content: [
           { type: "text", text: "so far" },
           { type: "text", text: "rules" },
-          { type: "text", text: "sys", cache_control: { type: "ephemeral" } },
+          { type: "text", text: "sys" },
         ],
       },
     ]);
@@ -415,7 +357,6 @@ describe("buildMessages", () => {
             type: "tool_result",
             tool_use_id: "b",
             content: "rb",
-            cache_control: { type: "ephemeral" },
           },
         ],
       },
@@ -440,7 +381,7 @@ describe("buildMessages", () => {
     expect(params.messages).toEqual([
       {
         role: "user",
-        content: [{ type: "text", text: "next", cache_control: { type: "ephemeral" } }],
+        content: [{ type: "text", text: "next" }],
       },
     ]);
   });
@@ -483,7 +424,6 @@ describe("image request mapping", () => {
           type: "tool_result",
           tool_use_id: "b",
           content: [native],
-          cache_control: { type: "ephemeral" },
         },
       ],
     });
@@ -567,10 +507,8 @@ it("preserves prior request content when an instruction edit arrives on the next
   const next = buildMessages(request, CONFIG, PROVIDER);
   const prefix = next.messages.slice(0, first.messages.length);
   expect(next.system).toEqual(first.system);
-  // The breakpoint follows the tail of the request. Compare the cached content itself.
-  const content = (value: unknown) =>
-    JSON.stringify(value, (key, val: unknown) => (key === "cache_control" ? undefined : val));
-  expect(content(prefix)).toBe(content(first.messages));
+  expect(first.cache_control).toEqual({ type: "ephemeral" });
+  expect(prefix).toEqual(first.messages);
   expect(next.tools).toEqual(first.tools);
   expect(
     JSON.stringify(next.messages.slice(first.messages.length)).match(/changed instructions/g),

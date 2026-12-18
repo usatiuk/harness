@@ -348,9 +348,9 @@ cases after the repeated-same-project shortcut regression/correction.
 
 ## Auto-approval inspection
 
-The code-mode integration suite checks review cache boundaries during nested
-calls, advancing history and compaction. Provider request tests check the wire
-fields separately. Cache hits and billing require live provider measurements.
+Auto-approval and code-mode tests cover chronological review replay, parallel
+completion, inherited calls, main-agent isolation and compaction. Messages
+tests check automatic caching. Cache hits and billing require live measurements.
 
 The [auto-approval delivery](plans/execution/2026-10-11-auto-approval-revamp.md)
 uses the normal workspace `ReadFileTool`; execution and sandbox packages are
@@ -1311,7 +1311,7 @@ delays, or a nearby condition that does not prove completion.
   in the next model request.
   Native callback globals are absent from the guest. Service checks exclude
   pre-compaction nested calls and denials as well as private spilled results.
-  Auto-approval tests cover prefix stability during nested call eviction, child
+  Auto-approval tests cover prefix stability across successive reviews, child
   scope, reused call IDs and the timing of prior approvals. Windows native
   code-only qualification uses bundled Node/server/worker/WASM from a temporary
   cwd outside the checkout, excludes system Node, reviews actual PowerShell

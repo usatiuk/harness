@@ -774,15 +774,14 @@ describe("Engine — turn cycle", () => {
     ).toEqual([]);
   });
 
-  it("records auxiliary cache hints and keeps request middleware data out of agent input", async () => {
+  it("records auxiliary requests and keeps request middleware data out of agent input", async () => {
     const provider = new RecordingProvider([
       toolStep("check", "echo", { text: "ok" }),
       textStep("reviewed"),
       textStep("done"),
     ]);
     const draft = {
-      cacheMode: "explicit" as const,
-      items: [{ ...inlineMessage("user", "review"), cacheBreakpoint: true }],
+      items: [inlineMessage("user", "review")],
     };
     const { store, engine, events } = setup([], {
       id: "owner",
@@ -818,7 +817,6 @@ describe("Engine — turn cycle", () => {
       },
     ]);
     expect(provider.requests[2]!.items.map(({ item }) => item.type)).not.toContain("plugin_data");
-    expect(provider.requests[2]!.cacheMode).toBeUndefined();
   });
 
   it("scopes request history to the active window after compaction and rewind", async () => {

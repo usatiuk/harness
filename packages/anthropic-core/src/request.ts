@@ -30,8 +30,6 @@ const imageContent = (
 const toolContent = (content: ContentBlock[]) =>
   content.some((block) => block.type === "image") ? imageContent(content) : textOf(content);
 
-const EPHEMERAL: Anthropic.Messages.CacheControlEphemeral = { type: "ephemeral" };
-
 /** Per-request knobs the provider resolves from the model + selection and the builder renders. */
 export interface AnthropicRequestConfig {
   /** Required by the Messages API; the provider supplies a per-model default. */
@@ -67,10 +65,9 @@ function thinkingBlock(
  * items (user/system messages, tool results, compaction, context) into one user message — so a
  * parallel tool turn's results share one message, and there's no developer/system role on the wire.
  */
-function toMessages(request: ModelRequest, provider: string, markerLimit: number): MessageParam[] {
+function toMessages(request: ModelRequest, provider: string): MessageParam[] {
   const model = request.modelConfig.model;
   const messages: MessageParam[] = [];
-  const marked: (Anthropic.Messages.TextBlockParam | Anthropic.Messages.ImageBlockParam)[] = [];
   let assistant: ContentBlockParam[] = [];
   let user: ContentBlockParam[] = [];
   const rawCallIds = new Set(
@@ -106,7 +103,7 @@ function toMessages(request: ModelRequest, provider: string, markerLimit: number
   };
 
   const opening = getSystemMessage(request.items);
-  for (const { item, payload, cacheBreakpoint } of request.items) {
+  for (const { item, payload } of request.items) {
     if (item === opening) continue;
     const native = readBlockPayload(payload, provider, model);
     if (
@@ -131,25 +128,16 @@ function toMessages(request: ModelRequest, provider: string, markerLimit: number
         if (block) assistant.push(block);
         break;
       }
-      case "message": {
-        let last:
-          Anthropic.Messages.TextBlockParam | Anthropic.Messages.ImageBlockParam | undefined;
+      case "message":
         if (item.role === "assistant") {
           flushUser();
           const t = textOf(item.content);
-          if (t) {
-            last = { type: "text", text: t };
-            assistant.push(last);
-          }
+          if (t) assistant.push({ type: "text", text: t });
         } else {
           flushAssistant();
-          const blocks = imageContent(item.content);
-          user.push(...blocks);
-          last = blocks.findLast((block) => block.type === "image" || block.text.length > 0);
+          user.push(...imageContent(item.content));
         }
-        if (cacheBreakpoint && last) marked.push(last);
         break;
-      }
       case "tool_call":
         flushUser();
         assistant.push(
@@ -178,9 +166,6 @@ function toMessages(request: ModelRequest, provider: string, markerLimit: number
   }
   flushAssistant();
   flushUser();
-  if (marked.length) {
-    for (const block of marked.slice(-markerLimit)) block.cache_control = EPHEMERAL;
-  } else if (!request.cacheMode) markLastCacheable(messages);
   return messages;
 }
 
@@ -227,39 +212,17 @@ function toTool(schema: ToolSchema): ToolUnion {
   throw new Error(`anthropic cannot render custom tool: ${schema.name}`);
 }
 
-/** Marks the last cacheable block (text/tool_use/tool_result) as an ephemeral cache breakpoint. */
-function markLastCacheable(messages: MessageParam[]): void {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const content = messages[i]!.content;
-    if (typeof content === "string") continue;
-    for (let j = content.length - 1; j >= 0; j--) {
-      const block = content[j]!;
-      if (
-        (block.type === "text" && block.text) ||
-        block.type === "tool_use" ||
-        block.type === "tool_result"
-      ) {
-        block.cache_control = EPHEMERAL;
-        return;
-      }
-    }
-  }
-}
-
 /** Maps a harness `ModelRequest` onto native Messages streaming params. */
 export function buildMessages(
   request: ModelRequest,
   config: AnthropicRequestConfig,
   provider: string,
 ): Anthropic.Messages.MessageCreateParamsStreaming {
-  // System and tools form the static, cache-stable prefix; one breakpoint on the last system
-  // block caches both (tools render before system in Anthropic's cache hierarchy).
+  const messages = toMessages(request, provider);
   const instructions = textOf(getSystemMessage(request.items)?.content ?? []);
   const system: Anthropic.Messages.TextBlockParam[] | undefined = instructions
-    ? [{ type: "text", text: instructions, cache_control: EPHEMERAL }]
+    ? [{ type: "text", text: instructions }]
     : undefined;
-  const automatic = request.cacheMode === "implicit" || config.extraBody?.cache_control;
-  const messages = toMessages(request, provider, 4 - (system ? 1 : 0) - (automatic ? 1 : 0));
 
   const tools = request.tools?.map(toTool) ?? [];
   if (
@@ -275,7 +238,7 @@ export function buildMessages(
     max_tokens: config.maxTokens,
     messages,
     stream: true,
-    ...(request.cacheMode === "implicit" ? { cache_control: EPHEMERAL } : {}),
+    cache_control: { type: "ephemeral" },
     ...(system ? { system } : {}),
     ...(tools.length > 0 ? { tools } : {}),
     ...(request.toolChoice ? { tool_choice: { type: request.toolChoice } } : {}),

@@ -317,6 +317,7 @@ describe("OpenCodeGoProvider", () => {
       model: "minimax-m3",
       max_tokens: 131_072,
       messages: [],
+      cache_control: { type: "ephemeral" },
       stream: true,
     });
     expect(events).toEqual(["completed"]);

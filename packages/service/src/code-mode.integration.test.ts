@@ -901,8 +901,7 @@ describe("recorded code-mode execution", () => {
         .map((item) => item.status),
     ).toEqual(["ok", "error", "error"]);
     const review = JSON.stringify(fixture.requests[3]);
-    expect(review).toContain("prior approval denial");
-    expect(review).toContain("unauthorized update");
+    expect(review).toContain("NO\\nunauthorized update");
     expect(review).toContain("Update an issue");
     expect(review).toContain("44");
     expect(review).toContain("outer");
@@ -1359,7 +1358,7 @@ describe("recorded code-mode execution", () => {
     expect(JSON.stringify(fixture.requests[1])).not.toContain("structuredRef");
   });
 
-  it("reuses the previous review boundary across nested calls and advancing history", async () => {
+  it("extends review history across nested calls without leaking it to the agent", async () => {
     const code = 'await tools.call("update", {});';
     const fixture = await setup(
       [
@@ -1375,28 +1374,30 @@ describe("recorded code-mode execution", () => {
       { approval: { tools: { update: "ask" } }, "auto-approval": { enabled: true } },
     );
     const items = await fixture.run();
-    const boundaries = calls(items)
-      .filter((call) => !call.parentCallId)
-      .map((call) => call.id);
-    expect(boundaries).toHaveLength(2);
-    expect(
-      items
-        .filter((item) => item.type === "plugin_data" && item.plugin === "auto-approval")
-        .map((item) => item.type === "plugin_data" && item.data),
-    ).toEqual(boundaries.map((breakpoint) => ({ breakpoint })));
-    expect(fixture.requests.map((request) => request.cacheMode)).toEqual([
-      undefined,
-      "explicit",
-      "explicit",
-      undefined,
-      "explicit",
-      undefined,
-    ]);
-    expect(
-      fixture.requests.map((request) =>
-        request.items.filter((entry) => entry.cacheBreakpoint).map((entry) => entry.item.id),
-      ),
-    ).toEqual([[], [boundaries[0]], [boundaries[0]], [], boundaries, []]);
+    const nested = calls(items).filter((call) => call.parentCallId);
+    expect(nested).toHaveLength(3);
+    const records = items.flatMap((item) =>
+      item.type === "plugin_data" && item.plugin === "auto-approval" ? [item.data] : [],
+    );
+    expect(records).toHaveLength(nested.length);
+    const reviews = [1, 2, 4].map((i) => fixture.requests[i]!.items);
+    for (const [i, review] of reviews.entries()) {
+      const prior = reviews[i - 1];
+      if (prior) expect(review.slice(0, prior.length)).toEqual(prior);
+      const question = review.at(-1)!.item;
+      expect(question.type).toBe("message");
+      const prompt = question.type === "message" && textOf(question.content);
+      expect(prompt).toContain(nested[i]!.callId);
+      expect(records[i]).toEqual({ callId: nested[i]!.callId, question: prompt, verdict: "YES" });
+      expect(
+        review.filter(
+          ({ item }) =>
+            item.type === "message" && item.role === "assistant" && textOf(item.content) === "YES",
+        ),
+      ).toHaveLength(i);
+    }
+    for (const index of [0, 3, 5])
+      expect(JSON.stringify(fixture.requests[index])).not.toContain("proposed tool call to review");
   });
 
   it("limits both the reviewer and its nested evidence to the current compacted window", async () => {
@@ -1439,7 +1440,6 @@ describe("recorded code-mode execution", () => {
     expect(JSON.stringify(mainAfterFold)).not.toContain("Record update blocked before compaction");
     expect(JSON.stringify(mainAfterFold)).not.toContain("retained lookup fact");
     const reviewer = JSON.stringify(fixture.requests[5]);
-    expect(fixture.requests[5]!.items.filter((entry) => entry.cacheBreakpoint)).toHaveLength(1);
     expect(reviewer).not.toContain("Record update blocked before compaction");
     expect(reviewer).not.toContain(`${fixture.conversation.id}/outer`);
     expect(reviewer).toContain(`${fixture.conversation.id}/after-fold`);

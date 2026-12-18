@@ -1533,7 +1533,6 @@ export class Engine {
       const request: ModelRequest = {
         items: build.items,
         tools: build.tools,
-        ...(build.cacheMode ? { cacheMode: build.cacheMode } : {}),
         modelConfig: conversation.config.model,
         ...(capacity.requestOutputLimit === undefined
           ? {}
@@ -2384,7 +2383,6 @@ export class Engine {
       const input = {
         items: draft.items,
         ...(draft.tools ? { tools: draft.tools } : {}),
-        ...(draft.cacheMode ? { cacheMode: draft.cacheMode } : {}),
         ...(draft.toolChoice ? { toolChoice: draft.toolChoice } : {}),
         ...(draft.maxOutputTokens !== undefined && provider.supportsMaxOutputTokens !== false
           ? { maxOutputTokens: draft.maxOutputTokens }

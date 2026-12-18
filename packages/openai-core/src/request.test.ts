@@ -28,59 +28,6 @@ const baseRequest = (items: ModelRequest["items"]): ModelRequest => ({
 });
 
 describe("buildResponseParams", () => {
-  it.each(["explicit", "implicit"] as const)(
-    "preserves %s mode and shared message boundaries across OpenAI transports",
-    (cacheMode) => {
-      const assistant = (text: string) => ({
-        item: item({ type: "message", role: "assistant", content: [{ type: "text", text }] }),
-      });
-      const request = baseRequest([
-        {
-          ...inlineMessage("user", [
-            { type: "text", text: "result" },
-            { type: "image", mediaType: "image/png", data: "iVBORw0KGgo=" },
-          ]),
-          cacheBreakpoint: true,
-        },
-        { ...assistant("shared"), cacheBreakpoint: true },
-        assistant("changes"),
-        inlineMessage("user", "proposal"),
-      ]);
-      request.cacheMode = cacheMode;
-      const before = structuredClone(request);
-      const responses = buildResponseParams(request, undefined, "gateway");
-      const chat = buildChatParams(request);
-      for (const params of [responses, chat]) {
-        expect(params.prompt_cache_options).toEqual({ mode: cacheMode });
-        expect(JSON.stringify(params).match(/"prompt_cache_breakpoint"/g)).toHaveLength(2);
-      }
-      const marker = { mode: "explicit" };
-      expect(responses.input).toMatchObject([
-        { role: "developer" },
-        {
-          role: "user",
-          content: [{ text: "result" }, { type: "input_image", prompt_cache_breakpoint: marker }],
-        },
-        { role: "assistant", content: [{ text: "shared", prompt_cache_breakpoint: marker }] },
-        { role: "assistant", content: "changes" },
-        { role: "user", content: "proposal" },
-      ]);
-      expect(chat.messages).toMatchObject([
-        { role: "system" },
-        {
-          role: "user",
-          content: [{ text: "result" }, { type: "image_url", prompt_cache_breakpoint: marker }],
-        },
-        {
-          role: "assistant",
-          content: [{ text: "shared", prompt_cache_breakpoint: marker }, { text: "changes" }],
-        },
-        { role: "user", content: "proposal" },
-      ]);
-      expect(request).toEqual(before);
-    },
-  );
-
   it("replays native Responses reasoning intact only for the originating provider and model", () => {
     const native = {
       type: "reasoning",

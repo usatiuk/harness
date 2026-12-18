@@ -10,7 +10,7 @@ import type {
 
 export interface NewContextBuild extends Pick<
   ModelRequest,
-  "cacheMode" | "toolChoice" | "maxOutputTokens" | "providerOptions"
+  "toolChoice" | "maxOutputTokens" | "providerOptions"
 > {
   conversationId: ConversationId;
   /** Stable caller label, e.g. `agent` or `auto-approval`. */

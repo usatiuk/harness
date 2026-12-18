@@ -94,21 +94,15 @@ conversation and call ID. Arguments come from that record alone, including
 fields consumed by middleware before approval.
 Reviewing a window containing images requires an image-capable reviewer.
 
-After the shared history the reviewer sees up to five other recent nested calls
-in call order from that same scoped window, followed by the target call if
-it is nested. Each includes full
-arguments, conversation-qualified call and parent IDs and any approval decision
-and reason. Calls before the latest user message are marked. This keeps eviction
-out of the ordinary history prefix. Older denials age out with their calls.
-Rewind drops abandoned calls. Guest result bodies and structured blobs stay
-out of this appendix.
+The reviewer reads nested calls in log order, including their parent IDs.
+Nested result bodies stay private to the guest. Human decisions and actual
+denials remain visible even if review failed or expired after a model verdict.
 
-The reviewer marks the last shared message before the appendix and the previous
-review's boundary if still visible. After the first successful model invocation
-it records a changed boundary as an item ID in its own hidden plugin data.
-This survives restart without storing a second history. Concurrent reviews may
-record the same boundary. A record identifies a requested cache write and
-provides no guarantee that the provider retained the prefix.
+Each completed model review appends a single plugin data record with its call
+ID, question and verdict. Later reviews replay it in place as a user question
+and assistant answer. Arguments stay on the original call. File inspections
+stay local to that review. The agent and compactor omit these exchanges.
+Parallel reviews append in completion order, so prefix reuse is best effort.
 
 ## Global and hierarchical project instructions
 
