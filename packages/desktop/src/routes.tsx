@@ -838,8 +838,10 @@ export function createDesktopRouter(
               size="sm"
               className="composer-chip"
               aria-label="Project folder"
+              aria-description={newWorktree ? "New Git worktree" : undefined}
               title={cwd}
             >
+              {newWorktree && <GitBranch size={14} aria-hidden="true" />}
               <FolderOpen size={14} />
               <span>{basename(cwd) || "Choose folder"}</span>
               <ChevronDown size={12} />
@@ -848,7 +850,6 @@ export function createDesktopRouter(
         >
           <div className="picker-form">{folder}</div>
         </PopoverControl>
-        {newWorktree && <span className="muted">Worktree</span>}
         <ModelPicker
           creating
           selection={selection}

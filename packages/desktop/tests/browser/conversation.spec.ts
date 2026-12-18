@@ -4472,6 +4472,7 @@ test("project draft uses the edited folder and worktree on first send", async ({
   await page.keyboard.press("Escape");
   await expect(project).toHaveAttribute("title", "/source/repository");
   await expect(project).toHaveText("repository");
+  await expect(project).toHaveAccessibleDescription(/worktree/i);
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("Check this branch");
   await page.getByRole("link", { name: "New conversation", exact: true }).click();
   await page.getByRole("link", { name: "New conversation in /work/a/repo", exact: true }).click();
