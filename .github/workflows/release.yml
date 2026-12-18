@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       bump:
-        description: Product version increment
+        description: Increment the version or rebuild the current version from its existing tag
         type: choice
-        options: [patch, minor, major]
+        options: [patch, minor, major, rebuild]
         default: patch
         required: true
 
@@ -61,6 +61,14 @@ jobs:
           BUMP: ${{ inputs.bump }}
         run: |
           test "$GITHUB_RUN_ATTEMPT" = 1
+          if [[ "$BUMP" == rebuild ]]; then
+            version=$(node -p 'require("./package.json").version')
+            commit=$(git rev-parse --verify "refs/tags/v$version^{commit}")
+            git merge-base --is-ancestor "$commit" HEAD
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+            echo "commit=$commit" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           npm version "$BUMP" --no-git-tag-version
           version=$(node -p 'require("./package.json").version')
           sed -i -E "s/^version = \"[0-9.]+\"/version = \"$version\"/" native/Cargo.toml packages/desktop/src-tauri/Cargo.toml
@@ -179,7 +187,7 @@ jobs:
           mkdir release/staging/assets
           for archive in release/staging/*.tar.gz; do tar -xzf "$archive" -C release/staging/assets; done
           node --conditions=development --import=tsx scripts/release-metadata.ts release/staging/assets
-          npm exec -- tauri signer sign --app-version "$VERSION" release/staging/assets/release.json
+          npm run tauri --workspace @harness/desktop -- signer sign --app-version "$VERSION" "$PWD/release/staging/assets/release.json"
           mv release/staging/assets/release.json.sig release/staging/assets/release.json.minisig
           node --conditions=development --import=tsx scripts/release-metadata.ts release/staging/assets --verify
-          gh release create "v$VERSION" release/staging/assets/* --repo "$GITHUB_REPOSITORY" --draft --title "Harness $VERSION" --notes "Native builds from ${{ needs.prepare.outputs.commit }}. Publisher signing is not configured."
+          gh release create "v$VERSION" release/staging/assets/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Harness $VERSION" --notes "Native builds from ${{ needs.prepare.outputs.commit }}. Publisher signing is not configured."

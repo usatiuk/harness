@@ -227,6 +227,9 @@ Public installation and updates are documented in the
 uses this checkout's `.harness-dev/source` home by default, keeping data and settings
 separate from ordinary app use. A manual GitHub workflow bumps the version,
 builds the platform artifacts, signs them and creates a draft release.
+If a run pushed the tag but failed before creating the draft, dispatch
+`Release` from main with `rebuild` to build the current version from its
+existing tag without bumping it again.
 The [v0.1.5 release](https://github.com/usatiuk/harness/releases/tag/v0.1.5) contains
 Windows x64, Linux x64 glibc and Apple Silicon macOS CLI/server payloads,
 installers and verified update signatures. Hosted v0.1.3 → v0.1.5 checks qualify CLI
