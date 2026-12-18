@@ -12,13 +12,13 @@
   },
   "dependencies": {
     "@harness/protocol": "*",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@harness/service": "*",
     "@harness/store": "*",
     "@harness/testkit": "*",
-    "vitest": "^4.1.8",
+    "vitest": "^5.1.2",
     "@harness/client": "*"
   }
 }

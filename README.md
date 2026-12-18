@@ -52,8 +52,7 @@ clients that connect to it. A server left running from an earlier checkout
 can reject initialization even when the desktop has rebuilt successfully.
 
 Use the same Node major version for dependency installation and development.
-After switching Node versions, run `npm rebuild better-sqlite3` to rebuild its
-version-specific native binary before starting the source server.
+Run `npm ci` after switching majors to refresh native dependencies.
 
 ```sh
 npm ci               # install dependencies and build the native binding

@@ -171,7 +171,7 @@ fn development_tar_is_immutable_and_helper_exits_without_stdin_handoff() {
             .unwrap();
     }
     archive.into_inner().unwrap().finish().unwrap();
-    let digest = format!("{:x}", Sha256::digest(fs::read(&archive_path).unwrap()));
+    let digest = hex::encode(Sha256::digest(fs::read(&archive_path).unwrap()));
     let mut child = command()
         .arg("--install-development-server")
         .arg(&archive_path)

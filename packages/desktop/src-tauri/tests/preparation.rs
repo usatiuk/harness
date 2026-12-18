@@ -1,5 +1,5 @@
 #[cfg(not(dev))]
-use harness_bootstrap::{Cache, FileUse};
+use harness_bootstrap::{Cache, FileUse, InstalledArtifact};
 use harness_desktop::{command, runtime};
 #[cfg(not(dev))]
 use std::{fs, path::PathBuf};
@@ -35,12 +35,17 @@ fn copy_tree(source: &Path, destination: &Path) {
     }
 }
 #[cfg(not(dev))]
-fn source_cache() -> Cache {
-    Cache::new(
-        &std::env::var_os("HARNESS_HOME")
+async fn source_node() -> (Cache, InstalledArtifact) {
+    // A cold cache downloads Node with a blocking client. Keep its lease through use.
+    tokio::task::spawn_blocking(|| {
+        let home = std::env::var_os("HARNESS_HOME")
             .map(PathBuf::from)
-            .unwrap_or_else(|| workspace().join(".harness-dev")),
-    )
+            .unwrap_or_else(|| workspace().join(".harness-dev"));
+        let cache = Cache::new(&home).unwrap();
+        let node = cache.prepare_node().unwrap();
+        (cache, node)
+    })
+    .await
     .unwrap()
 }
 
@@ -70,8 +75,7 @@ async fn source_development_runs_the_workspace_without_installing_a_runtime() {
 #[tokio::test]
 async fn actual_preparation_and_command_retain_one_cache_lease_through_exit() {
     let root = tempfile::tempdir().unwrap();
-    let source = source_cache();
-    let node = source.prepare_node().unwrap();
+    let (_source, node) = source_node().await;
     let cache = Cache::new(&root.path().join("home with spaces")).unwrap();
     let home = cache.home.clone();
     copy_tree(
@@ -142,8 +146,7 @@ async fn cancellation_joins_a_blocked_helper_before_releasing_the_cache() {
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");
     let marker = root.path().join("ready");
-    let source = source_cache();
-    let node = source.prepare_node().unwrap();
+    let (_source, node) = source_node().await;
     let mut child = Command::new(node.entry);
     child.args(["--eval", "require('fs').writeFileSync(process.argv[1], 'ready'); process.stdin.resume(); process.stdin.on('end', () => process.exit(1));", "--"])
         .arg(&marker).env("HARNESS_HOME", &home);

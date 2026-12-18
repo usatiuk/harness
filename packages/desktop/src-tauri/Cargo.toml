@@ -2,23 +2,25 @@
 name = "harness-desktop"
 version = "0.16.1"
 edition = "2024"
+rust-version = "1.90"
 publish = false
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = "~2.7"
 serde_json = "1"
 
 [dependencies]
-base64 = "0.22"
+base64 = "0.23"
 harness-bootstrap = { path = "../../../native/bootstrap" }
 anyhow = "1"
-tauri = { version = "2", features = [] }
-tauri-plugin-dialog = "2"
-tauri-plugin-opener = "2"
-tauri-plugin-updater = "2"
+# tauri-plugin-decoration 3.0.5 still requires GTK 0.18.
+tauri = "~2.12"
+tauri-plugin-dialog = "~2.8"
+tauri-plugin-opener = "2.7"
+tauri-plugin-updater = "2.14"
 tokio = { version = "1", features = ["process", "io-util", "sync", "time", "rt", "macros"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

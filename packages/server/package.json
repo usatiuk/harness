@@ -46,7 +46,7 @@
     }
   },
   "devDependencies": {
-    "esbuild": "^0.28.0"
+    "esbuild": "^0.28.2"
   },
   "dependencies": {
     "@harness/model-retry": "*",
@@ -75,8 +75,8 @@
     "@harness/subagents": "*",
     "@harness/workspace": "*",
     "@harness/client-features": "*",
-    "zod": "^4.4.3",
-    "vscode-jsonrpc": "^8.2.0",
+    "zod": "^4.6.7",
+    "vscode-jsonrpc": "^10.0.2",
     "@harness/litellm": "*",
     "@harness/mistral": "*",
     "@harness/connections": "*",

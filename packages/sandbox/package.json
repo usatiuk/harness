@@ -16,15 +16,15 @@
     }
   },
   "dependencies": {
-    "@devcontainers/cli": "^0.80.0",
+    "@devcontainers/cli": "^0.93.0",
     "@harness/config": "*",
     "@harness/protocol": "*",
     "@harness/execution": "*",
-    "zod": "^4.4.3",
+    "zod": "^4.6.7",
     "@harness/worktrees": "*",
-    "@microsoft/mxc-sdk": "1.1.0"
+    "@microsoft/mxc-sdk": "1.2.0"
   },
   "devDependencies": {
-    "vitest": "^4.1.8"
+    "vitest": "^5.1.2"
   }
 }

@@ -14,6 +14,6 @@
     "@harness/protocol": "*"
   },
   "devDependencies": {
-    "vitest": "^4.1.8"
+    "vitest": "^5.1.2"
   }
 }

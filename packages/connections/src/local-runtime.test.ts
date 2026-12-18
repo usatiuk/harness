@@ -26,10 +26,10 @@ it("executes the captured Node and complete SQLite payload without another cache
   let usage: { close(): void } | undefined;
   try {
     await mkdir(payload, { recursive: true });
-    for (const name of ["better-sqlite3", "bindings", "file-uri-to-path"]) {
-      const manifest = require.resolve(`${name}/package.json`);
-      await cp(dirname(manifest), join(payload, "node_modules", name), { recursive: true });
-    }
+    const manifest = require.resolve("better-sqlite3/package.json");
+    await cp(dirname(manifest), join(payload, "node_modules", "better-sqlite3"), {
+      recursive: true,
+    });
     await writeFile(join(payload, "package.json"), '{"type":"module"}');
     const entry = join(payload, "server.mjs");
     await writeFile(

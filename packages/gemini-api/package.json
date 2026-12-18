@@ -11,9 +11,9 @@
     }
   },
   "dependencies": {
-    "@google/genai": "^2.27.0",
+    "@google/genai": "^3.11.1",
     "@harness/auth": "*",
     "@harness/protocol": "*",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   }
 }

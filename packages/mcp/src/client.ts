@@ -1,15 +1,18 @@
 import { z } from "zod";
-import { defineRequest, jsonValueSchema } from "@harness/protocol";
+import { defineRequest, jsonValueSchema, type JsonValue } from "@harness/protocol";
 import { mcpConfigSchema } from "./config.ts";
 export * from "./config.ts";
-const configWireSchema = z.preprocess((value, ctx) => {
-  const parsed = mcpConfigSchema.safeParse(value);
-  if (!parsed.success) {
-    for (const issue of parsed.error.issues) ctx.addIssue({ ...issue });
-    return z.NEVER;
-  }
-  return parsed.data;
-}, jsonValueSchema);
+const configWireSchema: z.ZodType<JsonValue> = z.preprocess(
+  (value, ctx) => {
+    const parsed = mcpConfigSchema.safeParse(value);
+    if (!parsed.success) {
+      for (const issue of parsed.error.issues) ctx.addIssue({ ...issue });
+      return z.NEVER;
+    }
+    return parsed.data;
+  },
+  z.record(z.string(), jsonValueSchema),
+);
 export const MCP_CLIENT_CONTRACT_VERSION = 2;
 const server = z.strictObject({ serverId: z.string() });
 export const mcpStatusSchema = z.strictObject({

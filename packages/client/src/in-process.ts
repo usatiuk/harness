@@ -1,8 +1,4 @@
-import {
-  AbstractMessageReader,
-  AbstractMessageWriter,
-  createMessageConnection,
-} from "vscode-jsonrpc";
+import { AbstractMessageReader, AbstractMessageWriter, createMessageConnection } from "#jsonrpc";
 import type { DataCallback, Disposable, Message, MessageConnection } from "vscode-jsonrpc";
 import { MAX_RPC_FRAME_BYTES, MAX_RPC_WRITER_QUEUE_BYTES } from "@harness/protocol";
 

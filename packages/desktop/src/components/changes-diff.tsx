@@ -38,6 +38,8 @@ function emptyDiff(file: ChangeFile): FileDiffMetadata {
     hunks: [],
     splitLineCount: 0,
     unifiedLineCount: 0,
+    deletionCharacterCount: 0,
+    additionCharacterCount: 0,
     isPartial: true,
     deletionLines: [],
     additionLines: [],
@@ -46,7 +48,7 @@ function emptyDiff(file: ChangeFile): FileDiffMetadata {
 }
 function loadedDiff(file: ChangeFile, value: FileDiff, version: number): CodeViewDiffItem<string> {
   const raw = /^diff --(?:cc|combined) |^@@@/m.test(value.patch);
-  const parsed = !raw && value.patch ? processPatch(value.patch, undefined, true).files : [];
+  const parsed = !raw && value.patch ? processPatch(value.patch, { throwOnError: true }).files : [];
   if (!raw && value.patch && parsed.length !== 1)
     throw new Error("Expected one file in a Git diff");
   return {
@@ -337,7 +339,7 @@ export function ChangesDiff({
                 </button>
               );
             }}
-            renderAnnotation={(annotation) => (
+            renderAnnotation={(...[annotation]) => (
               <pre className="change-patch-raw">{annotation.metadata}</pre>
             )}
           />

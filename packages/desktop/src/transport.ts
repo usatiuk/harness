@@ -14,7 +14,7 @@ import {
   type DataCallback,
   type Disposable,
   type Message,
-} from "vscode-jsonrpc/browser";
+} from "#jsonrpc";
 import { MAX_RPC_FRAME_BYTES, MAX_RPC_WRITER_QUEUE_BYTES } from "@harness/protocol";
 
 type ServerEvent =

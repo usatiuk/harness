@@ -7,6 +7,8 @@ export default defineConfig({
   },
   // .tsx tests need no JSX config: Vitest's oxc transform applies the automatic runtime.
   test: {
+    // Concurrent Windows server startups contend for process and filesystem resources.
+    maxWorkers: process.platform === "win32" ? 3 : undefined,
     testTimeout: 15_000,
     include: ["packages/*/src/**/*.test.{ts,tsx}"],
     environment: "node",

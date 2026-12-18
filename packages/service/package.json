@@ -15,7 +15,7 @@
     "@harness/protocol": "*",
     "@harness/core": "*",
     "@harness/config": "*",
-    "vscode-jsonrpc": "^8.2.1"
+    "vscode-jsonrpc": "^10.0.2"
   },
   "devDependencies": {
     "@harness/model-retry": "*",
@@ -33,7 +33,7 @@
     "@harness/execution": "*",
     "@harness/workspace": "*",
     "@harness/approval": "*",
-    "vitest": "^4.1.8",
-    "zod": "^4.4.3"
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
   }
 }

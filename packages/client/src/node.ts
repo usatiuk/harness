@@ -4,7 +4,7 @@ import {
   AbstractMessageReader,
   AbstractMessageWriter,
   createMessageConnection,
-} from "vscode-jsonrpc";
+} from "vscode-jsonrpc/node";
 import type {
   DataCallback,
   Disposable,
@@ -214,7 +214,7 @@ export const createNdjsonTransport = (input: Readable, output: Writable): Ndjson
       handleMessage: (message, next) => {
         // Identity makes this an internal queue marker, never a wire method.
         if (message === reader.closeMessage) reader.completeClose();
-        else next(message);
+        else return next(message);
       },
     },
   });

@@ -3,6 +3,12 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "imports": {
+    "#jsonrpc": {
+      "browser": "vscode-jsonrpc/browser",
+      "default": "vscode-jsonrpc/node"
+    }
+  },
   "exports": {
     ".": {
       "development": "./src/index.ts",
@@ -17,10 +23,10 @@
   },
   "dependencies": {
     "@harness/protocol": "*",
-    "vscode-jsonrpc": "^8.2.0"
+    "vscode-jsonrpc": "^10.0.2"
   },
   "devDependencies": {
-    "vitest": "^4.1.8",
-    "zod": "^4.4.3"
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
   }
 }

@@ -352,7 +352,7 @@ pub(crate) fn copy_verified(
         destination.write_all(&buffer[..length])?;
         progress(count);
     }
-    if count != size || format!("{:x}", hash.finalize()) != digest {
+    if count != size || hex::encode(hash.finalize()) != digest {
         bail!("Artifact size or checksum verification failed");
     }
     destination.sync_all()?;
@@ -396,7 +396,7 @@ mod tests {
         Artifact {
             url: "https://example.invalid/artifact".into(),
             size: bytes.len() as u64,
-            sha256: format!("{:x}", Sha256::digest(bytes)),
+            sha256: hex::encode(Sha256::digest(bytes)),
             format: ArchiveFormat::File,
             root: "payload".into(),
             entry: "entry".into(),

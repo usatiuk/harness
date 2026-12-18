@@ -28,7 +28,9 @@ describe("NDJSON transport", () => {
     });
     connection.onClose(closed);
     const notifications: string[] = [];
-    connection.onNotification("preceding", () => notifications.push("preceding"));
+    connection.onNotification("preceding", () => {
+      notifications.push("preceding");
+    });
     peer.listen();
     let sent!: (id: number) => void;
     const requestSent = new Promise<number>((resolve) => {
