@@ -219,6 +219,18 @@ supplies API-key credentials. `@harness/openai-codex` supplies OAuth
 refresh/session persistence, the Codex endpoint and headers, backend error
 surfacing, per-model limit differences, and unsupported-request-field handling.
 
+[GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra)
+is available as `gpt-6.3-astra` in both OpenAI API and Codex. The API has a
+1,050,000-token window with independent limits of 922,000 input and 128,000
+output tokens. The input limit still applies when output is capped lower.
+Its standard text rates match GPT-6.2 Astra, including the long-context tier.
+The [Codex CLI 0.179.0 catalog](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/models-manager/models.json)
+advertises a 272,000-token default working window and an optional maximum of
+872,000. Harness uses the default for compaction and the maximum for input.
+Both providers expose fixed efforts from
+`low` through `max`, defaulting to `low` on Codex and `medium` on the API.
+Persistent reasoning and Codex orchestration are outside this preset axis.
+
 The November 21 catalog refresh adds GPT-6.2 Sol/Astra and GPT-6.1 Terra to the
 existing GPT-6 and GPT-5.6 entries in both OpenAI API and Codex. The API additionally exposes
 GPT-5.5, GPT-5.4/Mini, GPT-5.2, GPT-5.3-Codex and GPT-5.1. Retired
@@ -227,15 +239,14 @@ cards follow the [official model catalog](https://developers.openai.com/api/docs
 and individual model pages. API effort defaults remain `medium`. Both GPT-6.2
 models, GPT-6.1 Sol and GPT-6 Astra reject `none`. GPT-6.1 Terra accepts `none`.
 
-The [Codex CLI 0.171.0 catalog](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/models-manager/models.json)
-lists image input and patch support on these entries. GPT-6.2 Sol and GPT-6.1
-Sol/Terra advertise a default working window of 500,000 tokens. The other listed
-GPT-6 and GPT-5.6 models use 272,000. Harness treats these as output-reserved
-working input budgets, not verified combined windows. The engine now uses
-independent input limits directly, so the catalog no longer adds synthetic
-128,000-token padding. With 2% headroom the automatic thresholds are 490,000
-and 266,560 respectively, unless the user configures a lower threshold or
-overrides the model's capacity. Codex offers
+The [Codex catalog](https://github.com/openai/codex/blob/main/codex-rs/models-manager/models.json)
+lists an 872,000-token maximum for all built-in Harness Codex models. Harness
+uses that as the independent input limit. Default compaction follows the working
+window of 500,000 tokens for GPT-6.2 Sol and GPT-6.1 Sol/Terra and 272,000
+for the remaining entries. Explicit compaction thresholds can go higher or
+lower, up to 854,560 with the standard 2% input safety margin. Changing
+`maxInputTokens` alone changes the safety ceiling and leaves the default
+threshold in place. Codex offers
 `low` through `max` in Harness. GPT-6.2 Sol/Astra, GPT-6.1 Sol/Terra, GPT-6 Astra,
 and GPT-5.6 Sol default to `low`. The other entries default to `medium`. `ultra`
 is Codex orchestration. The roster excludes retired GPT-5.5 and hidden internal

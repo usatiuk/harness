@@ -77,18 +77,10 @@ describe("listModels", () => {
 });
 
 describe("request parameters", () => {
-  it.each([
-    "gpt-6.2-sol",
-    "gpt-6.2-astra",
-    "gpt-6.1-sol",
-    "gpt-6.1-terra",
-    "gpt-6-astra",
-    "gpt-6-sol",
-    "gpt-6-luna",
-    "gpt-5.6-sol",
-    "gpt-5.6-terra",
-    "gpt-5.6-luna",
-  ])("sends max reasoning and stateless tools for %s", async (model) => {
+  const maxModels = OPENAI_MODELS.filter(({ presets }) =>
+    presets.some(({ value }) => value === "max"),
+  ).map(({ model }) => model);
+  it.each(maxModels)("sends max reasoning and stateless tools for %s", async (model) => {
     let params: OpenAI.Responses.ResponseCreateParamsStreaming | undefined;
     const provider = new OpenAIResponsesProvider({
       credentials: {
@@ -131,7 +123,7 @@ describe("request parameters", () => {
     });
   });
 
-  it.each(["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6-astra"])(
+  it.each(["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6-astra"])(
     "rejects none reasoning for %s",
     (model) => {
       const provider = new OpenAIResponsesProvider({

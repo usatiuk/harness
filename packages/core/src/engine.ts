@@ -2525,7 +2525,7 @@ export class Engine {
     // The shared window already reserves the reply. A separate input limit bounds input alone.
     const automatic = input === undefined ? undefined : input - headroom;
     const threshold = Math.min(
-      conversation.config.compaction?.thresholdTokens ?? Infinity,
+      conversation.config.compaction?.thresholdTokens ?? info?.defaultCompactionTokens ?? Infinity,
       automatic ?? Infinity,
     );
     if (!Number.isFinite(threshold))

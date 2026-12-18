@@ -2151,6 +2151,7 @@ class RecordingProvider implements ModelProvider {
       contextWindow?: number;
       maxOutputTokens?: number;
       maxInputTokens?: number;
+      defaultCompactionTokens?: number;
     },
   ) {
     this.#inner = new FakeProvider(steps);
@@ -2450,6 +2451,9 @@ describe("Engine — compaction", () => {
     },
   );
   it.each([
+    { input: 6200, maxInput: 8000, preferred: 6000, configured: undefined, folds: 1 },
+    { input: 6200, maxInput: 8000, preferred: 6000, configured: 7000, folds: 0 },
+    { input: 8000, maxInput: 8000, preferred: 9000, configured: undefined, folds: 1 },
     { input: 7500, maxInput: 8000, configured: undefined, folds: 0 },
     { input: 8000, maxInput: 8000, configured: undefined, folds: 1 },
     { input: 6200, maxInput: 8000, configured: 6000, folds: 1 },
@@ -2460,7 +2464,7 @@ describe("Engine — compaction", () => {
     { input: 9000, maxInput: 20000, configured: undefined, folds: 1 },
   ])(
     "compacts at the effective threshold for $input input tokens, max $maxInput, configured $configured",
-    async ({ input, maxInput, configured, folds }) => {
+    async ({ input, maxInput, configured, folds, preferred }) => {
       const provider = new RecordingProvider(
         [
           textStep("one", undefined, {
@@ -2473,6 +2477,7 @@ describe("Engine — compaction", () => {
         {
           contextWindow: 10000,
           maxOutputTokens: 1000,
+          ...(preferred === undefined ? {} : { defaultCompactionTokens: preferred }),
           ...(maxInput === undefined ? {} : { maxInputTokens: maxInput }),
         },
       );

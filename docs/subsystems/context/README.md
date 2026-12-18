@@ -152,8 +152,10 @@ unset means automatic. The usable input limit is the smaller known bound from
 sufficient; separate input/output limits do not imply a combined context window.
 Use the advertised output maximum if known; otherwise budget the configured
 `outputTokenCeiling` (128,000 by default). A transport that supports request caps
-can also reduce a larger advertised maximum to that ceiling. The automatic
-threshold is `inputLimit - ceil(0.02 * inputLimit)` with the usable input limit
+can also reduce a larger advertised maximum to that ceiling. An explicit
+threshold overrides a provider's optional `defaultCompactionTokens`. Both
+are bounded by the automatic safety ceiling, which is also the fallback when
+neither is set. It is `inputLimit - ceil(0.02 * inputLimit)` with the usable input limit
 floored at zero. Reserve output **once** in a shared window; an independent
 input limit describes input alone and needs no output deduction. For example, a
 400,000-token shared window with a 128,000-token reserve compacts at 266,560
@@ -161,7 +163,7 @@ estimated input tokens. An independent 400,000-token input limit without a
 shared window instead compacts at 392,000. A zero
 allowance triggers as early as possible rather than silently disabling compaction.
 An explicit threshold can trigger earlier and remains usable with any missing
-capacity metadata. Without either an explicit threshold or enough metadata for
+capacity metadata. Without a configured or provider threshold or enough metadata for
 automatic calculation, proactive compaction is unavailable.
 
 On capable transports, agent requests send the ceiling when the output maximum

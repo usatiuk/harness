@@ -23,7 +23,8 @@ describe("createCodexProvider", () => {
     expect(models.length).toBeGreaterThan(0);
     for (const model of models) {
       expect(model.contextWindow).toBeUndefined();
-      expect(model.maxInputTokens).toBeGreaterThan(0);
+      expect(model.defaultCompactionTokens).toBeGreaterThan(0);
+      expect(model.maxInputTokens).toBeGreaterThan(model.defaultCompactionTokens!);
       const config = { provider: CODEX_PROVIDER, model: model.model };
       expect(model.presets?.map(({ value }) => value)).toContain(model.defaultPreset);
       for (const preset of ["none", "ultra"])
@@ -32,7 +33,7 @@ describe("createCodexProvider", () => {
   });
 });
 
-it("sends user and tool images through authenticated Codex Responses transport", async () => {
+it.each(["gpt-6.2-sol", "gpt-6.3-astra"])("sends user and tool images to %s", async (model) => {
   let body: unknown;
   let requestHeaders = new Headers();
   let requestUrl = "";
@@ -54,7 +55,11 @@ it("sends user and tool images through authenticated Codex Responses transport",
       getValidSession: async () => ({ accessToken: "test-token", accountId: "test-account" }),
     } as unknown as CodexAuth;
     const provider = createCodexProvider(auth, CODEX_PROVIDER);
-    const image = { type: "image" as const, mediaType: "image/png" as const, data: "iVBORw0KGgo=" };
+    const image = {
+      type: "image" as const,
+      mediaType: "image/png" as const,
+      data: "iVBORw0KGgo=",
+    };
     const base = {
       conversationId: "conversation",
       turnId: "turn",
@@ -77,8 +82,7 @@ it("sends user and tool images through authenticated Codex Responses transport",
     const events: ModelStreamEvent[] = [];
     for await (const event of provider.stream(
       {
-        modelConfig: { provider: CODEX_PROVIDER, model: "gpt-6.2-sol" },
-
+        modelConfig: { provider: CODEX_PROVIDER, model },
         items: items.map((item) => ({ item })),
       },
       new AbortController().signal,
@@ -97,7 +101,7 @@ it("sends user and tool images through authenticated Codex Responses transport",
     };
     expect(body).toMatchObject({
       prompt_cache_key: "root",
-      model: "gpt-6.2-sol",
+      model,
       stream: true,
       store: false,
       reasoning: { effort: "low" },

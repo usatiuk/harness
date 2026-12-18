@@ -35,6 +35,7 @@ export interface OpenAIModelLimits {
 
 /** One model in the provider catalog. */
 export interface OpenAIModelSpec extends OpenAIModelLimits {
+  defaultCompactionTokens?: number;
   label?: string;
   customToolInput?: ModelCapabilities["customToolInput"];
   preferredEditTool?: ModelCapabilities["preferredEditTool"];
@@ -84,6 +85,7 @@ function modernModel(
 }
 export const OPENAI_MODELS: readonly OpenAIModelSpec[] = [
   modernModel("gpt-6.2-sol", 2, 10, 0.1, false),
+  { ...modernModel("gpt-6.3-astra", 8, 40, 0.4, false), maxInputTokens: 922_000 },
   modernModel("gpt-6.2-astra", 8, 40, 0.4, false),
   modernModel("gpt-6.1-sol", 2, 10, 0.1, false),
   modernModel("gpt-6.1-terra", 1, 5, 0.05),
@@ -316,6 +318,9 @@ export class OpenAIResponsesProvider extends OpenAIResponsesTransport implements
           ...(m.preferredEditTool ? { preferredEditTool: m.preferredEditTool } : {}),
           ...(m.contextWindow === undefined ? {} : { contextWindow: m.contextWindow }),
           ...(m.maxInputTokens === undefined ? {} : { maxInputTokens: m.maxInputTokens }),
+          ...(m.defaultCompactionTokens === undefined
+            ? {}
+            : { defaultCompactionTokens: m.defaultCompactionTokens }),
           ...(m.maxOutputTokens !== undefined ? { maxOutputTokens: m.maxOutputTokens } : {}),
           ...(m.pricing !== undefined ? { pricing: m.pricing } : {}),
         };

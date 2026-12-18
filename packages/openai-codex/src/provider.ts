@@ -10,10 +10,15 @@ import { codexCredentials } from "./credentials.ts";
 
 export const CODEX_PROVIDER = "openai-codex";
 
-// Public GPT-6/5.6 metadata from the Codex CLI 0.171.0 built-in catalog.
-// Ultra is Codex orchestration, not an effort supported by a Harness model invocation.
+// Use the CLI working window for compaction and its maximum for input capacity.
 const extendedWindow = new Set(["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra"]);
-const lowDefault = new Set([...extendedWindow, "gpt-6.2-astra", "gpt-6-astra", "gpt-5.6-sol"]);
+const lowDefault = new Set([
+  ...extendedWindow,
+  "gpt-6.3-astra",
+  "gpt-6.2-astra",
+  "gpt-6-astra",
+  "gpt-5.6-sol",
+]);
 const CODEX_MODELS = OPENAI_MODELS.filter(
   (model) => model.model.startsWith("gpt-6") || model.model.startsWith("gpt-5.6"),
 ).map((model): OpenAIModelSpec => ({
@@ -21,9 +26,8 @@ const CODEX_MODELS = OPENAI_MODELS.filter(
   customToolInput: { supported: true, grammars: ["lark"] },
   preferredEditTool: "patch",
   ...(model.supportsImages !== undefined ? { supportsImages: model.supportsImages } : {}),
-  // Use the assumed output-reserved working budget directly as an input bound;
-  // Codex does not establish a combined input/output window here.
-  maxInputTokens: extendedWindow.has(model.model) ? 500_000 : 272_000,
+  maxInputTokens: 872_000,
+  defaultCompactionTokens: extendedWindow.has(model.model) ? 500_000 : 272_000,
   ...(model.maxOutputTokens === undefined ? {} : { maxOutputTokens: model.maxOutputTokens }),
   ...(model.pricing === undefined ? {} : { pricing: model.pricing }),
   presets: model.presets.filter((entry) => entry.value !== "none"),

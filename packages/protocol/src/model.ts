@@ -69,6 +69,8 @@ export interface ModelInfo {
   contextWindow?: number;
   /** Separate hard input limit; it does not establish a combined context window. */
   maxInputTokens?: number;
+  /** Preferred input threshold when the conversation has no explicit compaction setting. */
+  defaultCompactionTokens?: number;
   /** Maximum output reservation used when deciding whether the next input still fits. */
   maxOutputTokens?: number;
   reasoning?: ModelReasoningInfo;

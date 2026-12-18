@@ -453,8 +453,8 @@ export function SettingsPage({
                     placeholder="Automatic"
                   />
                   <small className="muted">
-                    Blank uses known model input/output limits. Restart the server to apply changes
-                    to already-loaded conversations.
+                    Blank uses the model's default or its available input budget. Restart the server
+                    to apply changes to already-loaded conversations.
                   </small>
                 </label>
               </DefaultForm>
