@@ -200,9 +200,9 @@ test("shared controls retain appearance, keyboard preferences and focus in the n
     await chooseDropdown(page, page.getByLabel("Send message with"), "Shift+Enter");
     await page.getByLabel("Show last-turn statistics").check();
     await page.getByRole("complementary").getByRole("link", { name: "New conversation" }).click();
-    await page.screenshot({ path: info.outputPath("dark-create.png") });
-    await page.getByRole("button", { name: "Create conversation" }).click();
     const message = page.getByRole("textbox", { name: "Message", exact: true });
+    await expect(message).toBeVisible();
+    await page.screenshot({ path: info.outputPath("dark-create.png") });
     await message.fill("First line");
     await message.press("Enter");
     await expect(message).toHaveValue("First line\n");
@@ -337,8 +337,6 @@ test("shared title bar preserves native window behavior and modal navigation sta
     const page = app.page;
     await expect(page.locator("html")).toHaveAttribute("data-window-decoration", "windows");
     await expect(page.locator(".window-titlebar .lucide-terminal")).toBeVisible();
-    await page.getByRole("complementary").getByRole("link", { name: "New conversation" }).click();
-    await page.getByRole("button", { name: "Create conversation" }).click();
     const draft = page.getByRole("textbox", { name: "Message", exact: true });
     await draft.fill("A draft retained through window interactions");
     const route = page.url();
@@ -461,7 +459,7 @@ test("startup configuration failure has aligned recovery without premature host 
     await page.screenshot({ path: info.outputPath("startup-error.png") });
     await rm(join(home, "client.json"));
     await page.getByRole("button", { name: "Retry startup", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "New conversation" })).toBeVisible();
     await expect(page.getByRole("button", { name: /^Switch host:/u })).toBeEnabled();
     expect(app.errors).toEqual([]);
   } finally {
@@ -519,7 +517,7 @@ test("production page layouts remain coherent in both themes and creation fits s
           );
       }
       await page.getByRole("complementary").getByRole("link", { name: "New conversation" }).click();
-      await contrast(page, info, `${theme}-creation`, ".creation-form");
+      await contrast(page, info, `${theme}-creation`, ".composer");
       await page.getByRole("button", { name: /^Switch host:/u }).click();
       await page.getByRole("button", { name: "Manage connections", exact: true }).click();
       await expect(page.getByRole("dialog", { name: "Connections", exact: true })).toBeVisible();
@@ -533,12 +531,9 @@ test("production page layouts remain coherent in both themes and creation fits s
     await page.evaluate(() => {
       document.documentElement.style.zoom = "2";
     });
-    await page
-      .getByRole("button", { name: "Create conversation", exact: true })
-      .scrollIntoViewIfNeeded();
-    await expect(
-      page.getByRole("button", { name: "Create conversation", exact: true }),
-    ).toBeInViewport();
+    const send = page.getByRole("button", { name: "Send", exact: true });
+    await send.scrollIntoViewIfNeeded();
+    await expect(send).toBeInViewport();
     const bounds = await page.evaluate(() => ({
       width: document.documentElement.clientWidth,
       scroll: document.documentElement.scrollWidth,
@@ -554,7 +549,11 @@ test("production page layouts remain coherent in both themes and creation fits s
 test("context and last-turn facts come from persisted model accounting and survive reopening", async ({}, info) => {
   const directory = info.outputPath("profile");
   const home = await profile(directory);
-  const provider = await commandProvider(home, "Write-Output 'usage-proof'");
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const provider = await commandProvider(home, "Write-Output 'usage-proof'", { gate });
   const settings = JSON.parse(await readFile(join(home, "settings.json"), "utf8")) as {
     providers: { fixture: { config: { models: Record<string, unknown> } } };
   };
@@ -570,14 +569,14 @@ test("context and last-turn facts come from persisted model accounting and survi
     await settingsSection(page, "Composer");
     await page.getByLabel("Show last-turn statistics").check();
     await page.getByRole("complementary").getByRole("link", { name: "New conversation" }).click();
-    await page.getByRole("button", { name: "Create conversation" }).click();
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill("Show usage");
+    await page.getByRole("textbox", { name: "Message", exact: true }).press("Enter");
     await page.getByRole("button", { name: "Context usage: unknown", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "Context and usage" })).toContainText(
       "No usage reported yet.",
     );
     await page.getByRole("dialog", { name: "Context and usage" }).press("Escape");
-    await page.getByRole("textbox", { name: "Message", exact: true }).fill("Show usage");
-    await page.getByRole("textbox", { name: "Message", exact: true }).press("Enter");
+    release();
     await expect(page.getByTestId("assistant-message")).toContainText(
       "Command is running in the background",
     );
@@ -605,11 +604,12 @@ test("context and last-turn facts come from persisted model accounting and survi
         await app.close();
         app = await NativeApplication.launch(directory, info.outputPath("reopened"));
         page = app.page;
-        await page.locator(".conversation-list").getByRole("link").first().click();
+        await page.locator(".sidebar-recents").getByRole("link").first().click();
       }
     }
     expect(app.errors).toEqual([]);
   } finally {
+    release();
     await app.close();
     await provider.close();
   }

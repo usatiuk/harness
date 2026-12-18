@@ -79,7 +79,7 @@ export function createComposerDrafts() {
 
   async function submitDraft(
     key: string,
-    deliver: (input: Content) => Promise<void>,
+    deliver: (input: Content, moveTo: (key: string) => void) => Promise<void>,
     describeFailure: (error: unknown) => string,
   ) {
     const draft = getDraft(key);
@@ -94,7 +94,12 @@ export function createComposerDrafts() {
       pending: sent,
     }));
     try {
-      await deliver(sent);
+      await deliver(sent, (destination) => {
+        // Once created, retries belong to the conversation even if delivery fails.
+        updateDraft(key, (current) => ({ ...current, pending: null }));
+        key = destination;
+        updateDraft(key, (current) => ({ ...current, pending: sent }));
+      });
     } catch (error) {
       updateDraft(key, (current) => ({
         ...current,

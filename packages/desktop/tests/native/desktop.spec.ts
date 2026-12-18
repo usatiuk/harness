@@ -17,6 +17,7 @@ import {
 import { httpGateway, json, sse } from "../../../litellm/src/http-fixture.ts";
 import {
   expandWorkGroup,
+  setProjectFolder,
   settingsSection,
   showModelControls,
   showSandboxControls,
@@ -44,11 +45,10 @@ test("code-only execution reviews concrete child calls and keeps nested history 
   );
   try {
     const page = app.page;
-    await page.getByRole("complementary").getByRole("link", { name: "New conversation" }).click();
-    await page.getByLabel("Project folder").fill(directory);
+    await setProjectFolder(page, directory);
     await page.getByRole("button", { name: "Choose execution options" }).click();
     await chooseDropdown(page, page.getByLabel("Tool interface"), "code-only");
-    await page.getByRole("button", { name: "Create conversation" }).click();
+    await page.keyboard.press("Escape");
     await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
     await page.getByRole("textbox", { name: "Message", exact: true }).fill("code-mode-marker");
     await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -82,7 +82,7 @@ test("code-only execution reviews concrete child calls and keeps nested history 
       appProfile,
       directory,
     );
-    await app.page.locator(".conversation-list").getByRole("link").first().click();
+    await app.page.locator(".sidebar-recents").getByRole("link").first().click();
     const work = app.page.locator(".tool-group-container");
     await expect(work).toHaveCount(2);
     let evalRows = 0;
@@ -132,9 +132,7 @@ test("floating composer follows a real stream, pauses for reading and resumes fr
   const app = await NativeApplication.launch(directory, info.outputPath("app"));
   try {
     const page = app.page;
-    await page.getByRole("complementary").getByRole("link", { name: "New conversation" }).click();
-    await page.getByLabel("Project folder").fill(directory);
-    await page.getByRole("button", { name: "Create conversation" }).click();
+    await setProjectFolder(page, directory);
     const message = page.getByRole("textbox", { name: "Message", exact: true });
     await message.fill("Stream a long answer");
     await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -194,34 +192,37 @@ test("two conversations keep independent turns, approvals and drafts; quit resum
   let app = await NativeApplication.launch(directory, info.outputPath("first"));
   try {
     const page = app.page;
-    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
-    await page.getByRole("complementary").getByRole("link", { name: "New conversation" }).click();
-    await page.getByLabel("Project folder").fill(directory);
-    await page.getByRole("button", { name: "Create conversation" }).click();
-    await expect(page).toHaveURL(/\/conversations\/[^/]+$/u);
-    const a = page.url();
+    await expect(page.getByRole("heading", { name: "New conversation" })).toBeVisible();
+    await setProjectFolder(page, directory);
     await page.getByRole("textbox", { name: "Message", exact: true }).fill("alpha");
     await page.getByRole("textbox", { name: "Message", exact: true }).press("Control+Enter");
+    await expect(page).toHaveURL(/\/conversations\/[^/]+$/u);
+    const a = page.url();
     await expect(page.getByRole("button", { name: "Allow", exact: true })).toBeVisible();
     await page.getByRole("textbox", { name: "Message", exact: true }).fill("draft kept for alpha");
-    await page.getByRole("complementary").getByRole("link", { name: "New conversation" }).click();
-    await page.getByRole("button", { name: "Create conversation" }).click();
+    await page
+      .getByRole("complementary")
+      .getByRole("link", { name: "New conversation", exact: true })
+      .click();
+    await page.getByRole("button", { name: "Choose model", exact: true }).click();
+    const preset = page.getByRole("combobox", { name: "New conversation preset" });
+    await expect(preset).toHaveAttribute("data-value", "high");
+    await chooseDropdown(page, preset, "low");
+    await page.keyboard.press("Escape");
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill("beta");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page).toHaveURL(/\/conversations\/[^/]+$/u);
     const b = page.url();
     expect(b).not.toBe(a);
-    await showModelControls(page);
-    await expect(page.getByLabel("Conversation preset")).toHaveValue("high");
-    await showModelControls(page);
-    await chooseDropdown(page, page.getByLabel("Conversation preset"), "low");
-    await showModelControls(page);
-    await expect(page.getByLabel("Conversation preset")).toHaveValue("low");
-    await page.getByRole("textbox", { name: "Message", exact: true }).fill("beta");
-    await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByRole("button", { name: "Allow", exact: true })).toBeVisible();
-    await expect(page.locator(".approval-status")).toHaveCount(2);
-    await page.locator(".conversation-list").getByRole("link").filter({ hasText: "alpha" }).click();
     await showModelControls(page);
-    await expect(page.getByLabel("Conversation preset")).toHaveValue("high");
+    await expect(page.getByLabel("Conversation preset")).toHaveAttribute("data-value", "low");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".sidebar-recents .approval-status")).toHaveCount(2);
+    await page.locator(".sidebar-recents").getByRole("link").filter({ hasText: "alpha" }).click();
+    await showModelControls(page);
+    await expect(page.getByLabel("Conversation preset")).toHaveAttribute("data-value", "high");
+    await page.keyboard.press("Escape");
     await expect(page.getByRole("textbox", { name: "Message", exact: true })).toHaveValue(
       "draft kept for alpha",
     );
@@ -230,8 +231,8 @@ test("two conversations keep independent turns, approvals and drafts; quit resum
       "draft kept for alpha",
     );
     await expect(page.getByRole("button", { name: "Allow", exact: true })).toHaveCount(0);
-    await expect(page.locator(".approval-status")).toHaveCount(1);
-    await page.locator(".conversation-list").getByRole("link").filter({ hasText: "beta" }).click();
+    await expect(page.locator(".sidebar-recents .approval-status")).toHaveCount(1);
+    await page.locator(".sidebar-recents").getByRole("link").filter({ hasText: "beta" }).click();
     await page.getByRole("button", { name: "Allow", exact: true }).click();
     await expect(page.getByTestId("assistant-message")).toContainText("Done");
     await expandWorkGroup(page.locator(".tool-group-container").last());
@@ -253,7 +254,7 @@ test("two conversations keep independent turns, approvals and drafts; quit resum
     expect(app.errors).toEqual([]);
     await app.close();
     app = await NativeApplication.launch(directory, info.outputPath("reopened"));
-    await app.page.locator(".conversation-list").getByRole("link").first().click();
+    await app.page.locator(".sidebar-recents").getByRole("link").first().click();
     await expect(app.page.getByTestId("assistant-message")).toContainText("Done");
     expect(app.errors).toEqual([]);
   } finally {
@@ -270,7 +271,7 @@ test("auto approver model and preset drive real tool review, persist, and can be
   let app = await NativeApplication.launch(directory, info.outputPath("first"));
   try {
     const page = app.page;
-    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "New conversation" })).toBeVisible();
     await page.getByRole("link", { name: "Settings", exact: true }).click();
     await settingsSection(page, "Defaults");
     await expect(
@@ -289,8 +290,10 @@ test("auto approver model and preset drive real tool review, persist, and can be
       "true",
     );
     await expect(page.getByRole("status").filter({ hasText: "Settings saved" })).toBeVisible();
-    await page.getByRole("complementary").getByRole("link", { name: "New conversation" }).click();
-    await page.getByRole("button", { name: "Create conversation" }).click();
+    await page
+      .getByRole("complementary")
+      .getByRole("link", { name: "New conversation", exact: true })
+      .click();
     await page.getByRole("textbox", { name: "Message", exact: true }).fill("Run the command");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByTestId("assistant-message")).toContainText("Command completed");
@@ -311,7 +314,7 @@ test("auto approver model and preset drive real tool review, persist, and can be
       "quick",
     );
     await expect(page.getByRole("status").filter({ hasText: "Settings saved" })).toBeVisible();
-    await page.locator(`a[href='${new URL(conversation).hash}']`).click();
+    await page.locator(`.sidebar-recents a[href='${new URL(conversation).hash}']`).click();
     await page.getByRole("textbox", { name: "Message", exact: true }).fill("Use the new reviewer");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByTestId("assistant-message")).toHaveCount(2);
@@ -320,7 +323,7 @@ test("auto approver model and preset drive real tool review, persist, and can be
     expect(provider.reviews).toHaveLength(2);
     expect(provider.reviews[1]).toMatchObject({ model: "reviewer-fast", temperature: 0.5 });
     await showModelControls(page);
-    await expect(page.locator('input[name="model"]')).toHaveValue("fixture\u0000test-model");
+    await expect(page.getByLabel("Conversation model")).toContainText("fixture / test-model");
     await page.getByRole("link", { name: "Settings", exact: true }).click();
     await settingsSection(page, "Defaults");
     await chooseDropdown(
@@ -329,7 +332,7 @@ test("auto approver model and preset drive real tool review, persist, and can be
       "false",
     );
     await expect(page.getByRole("status").filter({ hasText: "Settings saved" })).toBeVisible();
-    await page.locator(`a[href='${new URL(conversation).hash}']`).click();
+    await page.locator(`.sidebar-recents a[href='${new URL(conversation).hash}']`).click();
     await page.getByRole("textbox", { name: "Message", exact: true }).fill("Run it again");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByRole("button", { name: "Allow", exact: true })).toBeVisible();
@@ -373,14 +376,19 @@ test("paged sidebar and virtualized history retain preset, diffs and large tool 
   const app = await NativeApplication.launch(directory, info.outputPath("app"));
   try {
     const page = app.page;
-    const rows = page.locator(".conversation-list").getByRole("link");
-    await expect(rows).toHaveCount(50);
-    await page.getByRole("button", { name: "Load more", exact: true }).click();
+    const rows = page.locator(".sidebar-recents").getByRole("link");
+    const more = page
+      .locator(".sidebar-recents")
+      .getByRole("button", { name: "Show more", exact: true });
+    await expect(rows).toHaveCount(20);
+    await more.click();
+    await expect(rows).toHaveCount(40);
+    await more.click();
     await expect(rows).toHaveCount(56);
-    await page.locator(`a[href$='/conversations/${id}']`).click();
+    await page.locator(`.sidebar-recents a[href$='/conversations/${id}']`).click();
     await expect(page.getByTestId("assistant-message")).toContainText("History loaded");
     await showModelControls(page);
-    await expect(page.getByLabel("Conversation preset")).toHaveValue("high");
+    await expect(page.getByLabel("Conversation preset")).toHaveAttribute("data-value", "high");
     expect(await page.locator(".cell").count()).toBeLessThan(40);
     await expandWorkGroup(page.locator(".tool-group-container").last());
     const tool = page.getByTestId("tool-call");
@@ -434,27 +442,19 @@ test("paged sidebar and virtualized history retain preset, diffs and large tool 
   }
 });
 
-test("child-only sidebar pages advance through revalidation until older roots appear", async ({}, info) => {
+test("Recents filters child conversations before paging older roots", async ({}, info) => {
   const directory = info.outputPath("profile");
   const home = await profile(directory);
   const id = await seedChildOnlyPages(home, directory);
   const app = await NativeApplication.launch(directory, info.outputPath("app"));
   try {
-    const rows = app.page.locator(".conversation-list").getByRole("link");
-    await expect(app.page.getByRole("button", { name: "Load more", exact: true })).toBeVisible();
-    for (let page = 0; page < 3; page++) {
-      await expect(rows).toHaveCount(0);
-      await app.page.getByRole("button", { name: "Load more", exact: true }).click();
-      // The next click requires the prior fetcher action/revalidation to finish.
-      if (page < 2)
-        await expect(
-          app.page.getByRole("button", { name: "Load more", exact: true }),
-        ).toBeEnabled();
-    }
+    const rows = app.page.locator(".sidebar-recents").getByRole("link");
     await expect(rows).toHaveCount(1);
     await rows.click();
     await expect(app.page).toHaveURL((url) => url.hash.endsWith(`/conversations/${id}`));
-    await expect(app.page.getByRole("button", { name: "Load more", exact: true })).toHaveCount(0);
+    await expect(
+      app.page.locator(".sidebar-recents").getByRole("button", { name: "Show more", exact: true }),
+    ).toHaveCount(0);
     expect(app.errors).toEqual([]);
   } finally {
     await app.close();
@@ -467,11 +467,6 @@ test("server crash is visible and restart recovers the selected conversation", a
   const app = await NativeApplication.launch(directory, info.outputPath("app"));
   try {
     const page = app.page;
-    await page
-      .getByRole("complementary")
-      .getByRole("link", { name: "New conversation", exact: true })
-      .click();
-    await page.getByRole("button", { name: "Create conversation" }).click();
     await page.getByRole("textbox", { name: "Message", exact: true }).fill("survives server crash");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await page.getByRole("button", { name: "Allow", exact: true }).click();
@@ -499,13 +494,8 @@ test("quitting keeps a real background command alive until explicit server stop"
   const app = await NativeApplication.launch(directory, info.outputPath("app"));
   try {
     const page = app.page;
-    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
-    await page
-      .getByRole("complementary")
-      .getByRole("link", { name: "New conversation", exact: true })
-      .click();
-    await page.getByLabel("Project folder").fill(directory);
-    await page.getByRole("button", { name: "Create conversation" }).click();
+    await expect(page.getByRole("heading", { name: "New conversation" })).toBeVisible();
+    await setProjectFolder(page, directory);
     await page
       .getByRole("textbox", { name: "Message", exact: true })
       .fill("run the background command");
@@ -623,7 +613,11 @@ test("provider keys stay in isolated native storage and configured defaults awai
     await expect(
       page.getByRole("combobox", { name: "New conversation model", exact: true }),
     ).toContainText("unavailable");
-    await expect(page.getByRole("button", { name: "Create conversation" })).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await page
+      .getByRole("textbox", { name: "Message", exact: true })
+      .fill("Check the configured provider");
+    await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
     await page.getByRole("link", { name: "Settings", exact: true }).click();
     await settingsSection(page, "Providers");
     await settingsSection(page, "Application");
@@ -714,7 +708,10 @@ test("named gateways isolate native keys and catalogs while retaining unavailabl
     await settingsSection(page, "Providers");
     await expect(work).toContainText("ready · 1 models");
     await expect(personal).toContainText("ready · 1 models");
-    await page.getByRole("complementary").getByRole("link", { name: "New conversation" }).click();
+    await page
+      .getByRole("complementary")
+      .getByRole("link", { name: "New conversation", exact: true })
+      .click();
     const picker = page.getByRole("combobox", { name: "New conversation model", exact: true });
     await page.getByRole("button", { name: "Choose model", exact: true }).click();
     await expect(picker).toContainText("Work gateway");
@@ -724,9 +721,9 @@ test("named gateways isolate native keys and catalogs while retaining unavailabl
     await expect(page.getByRole("tooltip")).toContainText("32,000 output tokens");
     await expect(page.getByRole("tooltip")).toContainText("Reasoning: supported");
     await page.getByRole("option").filter({ hasText: "Work gateway" }).click();
-    await expect(page.locator('input[name="model"]')).toHaveValue("work\u0000coding");
-    await page.getByLabel("Project folder").fill(directory);
-    await page.getByRole("button", { name: "Create conversation" }).click();
+    await expect(picker).toContainText("Work gateway / coding");
+    await page.keyboard.press("Escape");
+    await setProjectFolder(page, directory);
     await page.getByRole("textbox", { name: "Message", exact: true }).fill("Use work connection");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByTestId("assistant-message")).toContainText("Named gateway completed");
@@ -747,17 +744,21 @@ test("named gateways isolate native keys and catalogs while retaining unavailabl
     await expect(work).toContainText("missing-credentials");
     await expect(personal).toContainText("Credentials available");
     await expect(personal).toContainText("ready · 1 models");
-    await page.locator(`a[href='${new URL(conversationUrl).hash}']`).click();
+    await page.locator(`.sidebar-recents a[href='${new URL(conversationUrl).hash}']`).click();
     await showModelControls(page);
-    await expect(page.locator('input[name="model"]')).toHaveValue("work\u0000coding");
-    await showModelControls(page);
-    await expect(page.getByLabel("Conversation model")).toContainText("unavailable");
+    await expect(page.getByLabel("Conversation model")).toContainText(
+      "work / coding — unavailable",
+    );
     await expect(page.getByTestId("assistant-message")).toContainText("Named gateway completed");
-    await page.getByRole("complementary").getByRole("link", { name: "New conversation" }).click();
+    await page
+      .getByRole("complementary")
+      .getByRole("link", { name: "New conversation", exact: true })
+      .click();
     await page.getByRole("button", { name: "Choose model", exact: true }).click();
-    await expect(page.locator('input[name="model"]')).toHaveValue("work\u0000coding");
-    await expect(picker).toContainText("unavailable");
-    await expect(page.getByRole("button", { name: "Create conversation" })).toBeDisabled();
+    await expect(picker).toContainText("work / coding — unavailable");
+    await page.keyboard.press("Escape");
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill("Use work connection");
+    await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
     expect(
       (JSON.parse(await readFile(join(home, "settings.json"), "utf8")) as { model: unknown }).model,
     ).toEqual(selected);
@@ -776,11 +777,6 @@ test("queue and steer submit through the data action while a turn waits for appr
   const app = await NativeApplication.launch(directory, info.outputPath("app"));
   try {
     const page = app.page;
-    await page
-      .getByRole("complementary")
-      .getByRole("link", { name: "New conversation", exact: true })
-      .click();
-    await page.getByRole("button", { name: "Create conversation" }).click();
     const message = page.getByRole("textbox", { name: "Message", exact: true });
     await message.fill("original input");
     await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -818,7 +814,7 @@ test("quitting detaches from a suspended background owner without stopping it", 
   const directory = info.outputPath("profile");
   await profile(directory);
   const app = await NativeApplication.launch(directory, info.outputPath("app"));
-  await expect(app.page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+  await expect(app.page.getByRole("heading", { name: "New conversation" })).toBeVisible();
   const serverPid = await app.controlServer("suspend");
   try {
     await app.close();
@@ -829,7 +825,7 @@ test("quitting detaches from a suspended background owner without stopping it", 
   }
 });
 
-test("an unsupported sandbox default stays visible and requires an explicit supported choice", async ({}, info) => {
+test("the saved sandbox remains visible and first send uses the supported selection", async ({}, info) => {
   const directory = info.outputPath("profile");
   const home = await profile(directory);
   await writeFile(
@@ -842,20 +838,26 @@ test("an unsupported sandbox default stays visible and requires an explicit supp
   );
   const app = await NativeApplication.launch(directory, info.outputPath("app"));
   try {
-    await app.page
-      .getByRole("complementary")
-      .getByRole("link", { name: "New conversation" })
-      .click();
-    await app.page.getByRole("button", { name: "Choose execution options" }).click();
-    await expect(app.page.getByRole("combobox", { name: /^Sandbox/u })).toHaveAttribute(
-      "data-value",
-      "native",
-    );
-    await expect(app.page.getByRole("button", { name: "Create conversation" })).toBeDisabled();
-    await chooseDropdown(app.page, app.page.getByRole("combobox", { name: /^Sandbox/u }), "local");
-    await app.page.getByRole("button", { name: "Create conversation" }).click();
-    await showSandboxControls(app.page);
-    await expect(app.page.getByLabel("Conversation sandbox")).toHaveValue("local");
+    const page = app.page;
+    await page
+      .getByRole("textbox", { name: "Message", exact: true })
+      .fill("Check the selected sandbox");
+    await page.getByRole("button", { name: "Choose execution options" }).click();
+    const sandbox = page.getByRole("combobox", { name: "Sandbox", exact: true });
+    await expect(sandbox).toHaveAttribute("data-value", "native");
+    // ProcessContainer support varies by Windows host.
+    await sandbox.click();
+    const native = page.getByRole("option", { name: /^Native/u });
+    await expect(native).toBeVisible();
+    const supported = await native.isEnabled();
+    await page.keyboard.press("Escape");
+    const send = page.getByRole("button", { name: "Send", exact: true });
+    await expect(send).toBeEnabled({ enabled: supported });
+    await chooseDropdown(page, sandbox, "none");
+    await page.keyboard.press("Escape");
+    await send.click();
+    await showSandboxControls(page);
+    await expect(page.getByLabel("Conversation sandbox")).toHaveAttribute("data-value", "none");
     expect(app.errors).toEqual([]);
   } finally {
     await app.close();
@@ -868,18 +870,18 @@ test("a second app reuses the same owner and remains usable after the first quit
   const first = await NativeApplication.launch(firstDirectory, info.outputPath("first"));
   let second: NativeApplication | undefined;
   try {
-    await expect(first.page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await expect(first.page.getByRole("heading", { name: "New conversation" })).toBeVisible();
     const ownerPid = await first.serverPid();
     second = await NativeApplication.launch(
       info.outputPath("second-profile"),
       info.outputPath("second"),
       home,
     );
-    await expect(second.page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await expect(second.page.getByRole("heading", { name: "New conversation" })).toBeVisible();
     expect(await second.serverPid()).toBe(ownerPid);
     await first.close();
     expect(await second.serverPid()).toBe(ownerPid);
-    await expect(second.page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await expect(second.page.getByRole("heading", { name: "New conversation" })).toBeVisible();
     expect(second.errors).toEqual([]);
   } finally {
     await second?.close();

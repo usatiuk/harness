@@ -781,6 +781,16 @@ test("large variable-height history pages preserve visible content through measu
   await expect.poll(() => gap(page)).toBeLessThan(12);
 });
 
+async function sendFirstMessage(page: Page, text: string) {
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill(text);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => window.composerFixture.calls.at(-1)))
+    .toEqual({ text, intent: "send" });
+  await page.evaluate(() => window.composerFixture.settle());
+  await expect(page.getByRole("heading", { name: "New chat", exact: true })).toBeVisible();
+}
+
 test("production model picker distinguishes same-label IDs and exposes advertised presets", async ({
   page,
 }) => {
@@ -817,7 +827,7 @@ test("production model picker distinguishes same-label IDs and exposes advertise
   await page.keyboard.press("Escape");
   await chooseDropdown(page, preset, "high");
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Create conversation", exact: true }).click();
+  await sendFirstMessage(page, "Use high effort");
   await expect
     .poll(() => page.evaluate(() => window.composerFixture.creations.at(-1)))
     .toMatchObject({
@@ -836,7 +846,7 @@ test("production model picker distinguishes same-label IDs and exposes advertise
   await page.getByRole("option", { name: "fixture / Fixture model test", exact: true }).click();
   await expect(preset).toHaveAttribute("data-value", "");
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Create conversation", exact: true }).click();
+  await sendFirstMessage(page, "Use default effort");
   await expect
     .poll(() => page.evaluate(() => window.composerFixture.creations.at(-1)?.overrides?.model))
     .toEqual({ provider: "fixture", model: "test" });
@@ -873,7 +883,7 @@ test("Windows can choose Native and save it for the next conversation", async ({
     "hybrid",
   );
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Create conversation", exact: true }).click();
+  await sendFirstMessage(page, "Use Native");
   await expect
     .poll(() => page.evaluate(() => window.composerFixture.settingsWrites.at(-1)))
     .toEqual({
@@ -902,13 +912,15 @@ test("Windows can choose Native and save it for the next conversation", async ({
 test("a saved Native default blocks creation on a host without Native", async ({ page }) => {
   await page.goto(url + "?composer&nativeUnavailable");
   await page.getByRole("link", { name: "New conversation", exact: true }).click();
-  const create = page.getByRole("button", { name: "Create conversation", exact: true });
-  await expect(create).toBeDisabled();
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("Check this project");
+  await expect(send).toBeDisabled();
   await page.getByRole("button", { name: "Choose execution options" }).click();
   const sandbox = page.getByRole("combobox", { name: "Sandbox", exact: true });
   await expect(sandbox).toContainText("Native — unavailable");
   await chooseDropdown(page, sandbox, "none");
-  await expect(create).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await expect(send).toBeEnabled();
 });
 
 test("fork before a user message opens a new unsent draft and preserves the source draft", async ({
@@ -1365,7 +1377,7 @@ test("Settings sections traverse browser history without waiting for conversatio
     .toBe(reads + 1);
   await expect(page.getByText("Loading conversation…", { exact: true })).toHaveCount(0);
   await page.evaluate(() => window.composerFixture.releaseSettings());
-  await expect(page.getByRole("button", { name: "Create conversation" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Project folder", exact: true })).toBeVisible();
   await page.goBack();
   await expect(tab("Defaults")).toHaveAttribute("aria-selected", "true");
   await page.goBack();
@@ -1523,7 +1535,7 @@ test("leaving Settings while a write is acknowledged preserves the last committe
   await tools.check();
   await page.getByRole("link", { name: "New conversation", exact: true }).click();
   await page.evaluate(() => window.composerFixture.releaseSettings());
-  await expect(page.getByRole("button", { name: "Create conversation" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "New conversation" })).toBeVisible();
   await expect
     .poll(() => page.evaluate(() => window.composerFixture.settingsWrites.at(-1)))
     .toMatchObject({ showToolNames: true });
@@ -1559,7 +1571,7 @@ for (const changeHost of [false, true])
         await page.getByRole("tab", { name: "Worktrees", exact: true }).click();
       } else {
         await page.getByLabel("New conversation", { exact: true }).click();
-        await expect(page.getByRole("button", { name: "Create conversation" })).toBeVisible();
+        await expect(page.getByRole("heading", { name: "New conversation" })).toBeVisible();
         await open();
       }
       await write("/newest");
@@ -1576,16 +1588,20 @@ for (const changeHost of [false, true])
     },
   );
 
-test("same-turn repeated composer submission delivers only once", async ({ page }) => {
-  await page.goto(url + "?composer");
-  const message = page.getByRole("textbox", { name: "Message", exact: true });
-  await message.fill("One logical input");
-  await message.evaluate((element) => {
+async function submitTwice(page: Page) {
+  await page.getByRole("textbox", { name: "Message", exact: true }).evaluate((element) => {
     for (let index = 0; index < 2; index++)
       element.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
       );
   });
+}
+
+test("same-turn repeated composer submission delivers only once", async ({ page }) => {
+  await page.goto(url + "?composer");
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await message.fill("One logical input");
+  await submitTwice(page);
   await expect
     .poll(() => page.evaluate(() => window.composerFixture.calls))
     .toEqual([{ text: "One logical input", intent: "steer" }]);
@@ -4340,8 +4356,14 @@ test("project new conversation shortcuts preserve disclosure and choose the clic
   expect(actionBoxes[0]).toEqual(actionBoxes[1]);
   expect(actionBoxes[0]!.width).toBe(actionBoxes[0]!.height);
   await firstShortcut.click();
-  const folder = page.getByRole("textbox", { name: "Project folder", exact: true });
-  await expect(folder).toHaveValue("/work/a/repo");
+  const folder = page.getByRole("button", { name: "Project folder", exact: true });
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await expect(folder).toHaveAttribute("title", "/work/a/repo");
+  await expect(folder).toHaveText("repo");
+  await expect(page.getByRole("heading", { name: "New conversation" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Create conversation" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+  await message.fill("First project draft");
   await expect(first).toHaveAttribute("open");
   await expect(page.locator(".sidebar-project")).toHaveCount(3);
 
@@ -4349,25 +4371,168 @@ test("project new conversation shortcuts preserve disclosure and choose the clic
   await expect(second).not.toHaveAttribute("open");
   await secondShortcut.focus();
   await secondShortcut.press("Enter");
-  await expect(folder).toHaveValue("/work/b/repo");
+  await expect(folder).toHaveAttribute("title", "/work/b/repo");
+  await expect(message).toHaveValue("");
+  await message.fill("Second project draft");
   await expect(second).not.toHaveAttribute("open");
   await expect(first).toHaveAttribute("open");
   await expect(page.locator(".sidebar-project")).toHaveCount(3);
 
   await page.getByRole("link", { name: "New conversation", exact: true }).click();
-  await folder.fill("/unrelated/edited-folder");
+  await folder.click();
+  await page.getByRole("textbox", { name: "Project folder" }).fill("/unrelated/edited-folder");
+  await page.keyboard.press("Escape");
   await first.locator(":scope > summary").hover();
   await firstShortcut.click();
-  await expect(folder).toHaveValue("/work/a/repo");
+  await expect(folder).toHaveAttribute("title", "/work/a/repo");
+  await expect(message).toHaveValue("First project draft");
   await expect(first).toHaveAttribute("open");
   await expect(second).not.toHaveAttribute("open");
-  await folder.fill("/unrelated/edited-again");
+  await folder.click();
+  await page.getByRole("textbox", { name: "Project folder" }).fill("/unrelated/edited-again");
+  await page.keyboard.press("Escape");
+  await expect(folder).toHaveAttribute("title", "/unrelated/edited-again");
+  await expect(message).toHaveValue("");
+  await message.fill("Draft for another folder");
   await firstShortcut.click();
-  await expect(folder).toHaveValue("/work/a/repo");
-  await page.getByRole("button", { name: "Create conversation", exact: true }).click();
+  await expect(message).toHaveValue("First project draft");
+  await expect(folder).toHaveAttribute("title", "/work/a/repo");
+  expect(await page.evaluate(() => window.composerFixture.creations)).toEqual([]);
+});
+
+async function openProjectDraft(page: Page) {
+  await page.goto(url + "?composer");
+  await expect(page.getByRole("link", { name: "Settings", exact: true })).toBeVisible();
+  await page.evaluate(() => window.composerFixture.seedSidebar());
+  await page.getByRole("link", { name: "New conversation in /work/a/repo", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Project folder" })).toHaveAttribute(
+    "title",
+    "/work/a/repo",
+  );
+}
+
+test("project draft creates and sends once with the selected model and execution preferences", async ({
+  page,
+}) => {
+  await openProjectDraft(page);
+  await page.getByRole("button", { name: "Choose model", exact: true }).click();
+  await chooseDropdown(
+    page,
+    page.getByRole("combobox", { name: "New conversation preset" }),
+    "high",
+  );
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Choose execution options" }).click();
+  await chooseDropdown(
+    page,
+    page.getByRole("combobox", { name: "Sandbox", exact: true }),
+    "native",
+  );
+  await page.keyboard.press("Escape");
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await message.fill("Check project");
+  expect(await page.evaluate(() => window.composerFixture.creations)).toEqual([]);
+  await submitTwice(page);
   await expect
-    .poll(() => page.evaluate(() => window.composerFixture.creations.at(-1)?.cwd))
-    .toBe("/work/a/repo");
+    .poll(() => page.evaluate(() => window.composerFixture.calls))
+    .toEqual([{ text: "Check project", intent: "send" }]);
+  const created = await page.evaluate(() => window.composerFixture.lastDeliveryId);
+  await page.evaluate(() => window.composerFixture.settle());
+  await expect(page.getByRole("heading", { name: "New chat", exact: true })).toBeVisible();
+  expect(page.url()).toContain(`/conversations/${created}`);
+  await expect(message).toHaveValue("");
+  const model = { provider: "fixture", model: "test", preset: "high" };
+  expect(await page.evaluate(() => window.composerFixture.creations)).toMatchObject([
+    {
+      cwd: "/work/a/repo",
+      overrides: { model, plugins: { sandbox: { backend: "native" } }, tools: { mode: "hybrid" } },
+    },
+  ]);
+  await expect
+    .poll(() => page.evaluate(() => window.composerFixture.settingsWrites))
+    .toEqual([{ model, sandbox: "native", toolMode: "hybrid" }]);
+  await page.getByRole("link", { name: "New conversation", exact: true }).click();
+  await page.getByRole("button", { name: "Choose model", exact: true }).click();
+  await expect(page.getByRole("combobox", { name: "New conversation preset" })).toHaveAttribute(
+    "data-value",
+    "high",
+  );
+});
+
+test("project draft uses the edited folder and worktree on first send", async ({ page }) => {
+  await openProjectDraft(page);
+  const project = page.getByRole("button", { name: "Project folder", exact: true });
+  await project.click();
+  const folder = page.getByRole("textbox", { name: "Project folder", exact: true });
+  const worktree = page.getByRole("checkbox", { name: "Start in a new Git worktree" });
+  await folder.fill("/not-git");
+  await expect(worktree).toBeDisabled();
+  await folder.fill("/source/repository");
+  await worktree.check();
+  await page.keyboard.press("Escape");
+  await expect(project).toHaveAttribute("title", "/source/repository");
+  await expect(project).toHaveText("repository");
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("Check this branch");
+  await page.getByRole("link", { name: "New conversation", exact: true }).click();
+  await page.getByRole("link", { name: "New conversation in /work/a/repo", exact: true }).click();
+  await project.click();
+  await folder.fill("/source/repository");
+  await expect(worktree).toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toHaveValue(
+    "Check this branch",
+  );
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => window.composerFixture.calls))
+    .toEqual([{ text: "Check this branch", intent: "send" }]);
+  expect(await page.evaluate(() => window.composerFixture.worktreeSwitches)).toEqual([
+    { kind: "create", cwd: "/source/repository" },
+  ]);
+  await page.evaluate(() => window.composerFixture.settle());
+  await expect(page.getByRole("heading", { name: "New chat", exact: true })).toBeVisible();
+});
+
+test("project draft recovers creation and delivery failures without recreating a chat", async ({
+  page,
+}) => {
+  await openProjectDraft(page);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  await page.evaluate(() => {
+    window.composerFixture.failCreation = true;
+  });
+  await attachFixtureImage(page, "paste");
+  await message.fill("Inspect image");
+  await send.click();
+  await expect(page.getByText(/Creation rejected/)).toBeVisible();
+  await expect(message).toHaveValue("Inspect image");
+  await expect(page.getByRole("button", { name: "Remove image 1" })).toBeVisible();
+  expect(await page.evaluate(() => window.composerFixture.calls)).toEqual([]);
+  await page.evaluate(() => {
+    window.composerFixture.failCreation = false;
+  });
+  await send.click();
+  const delivery = {
+    text: "Inspect image",
+    intent: "send",
+    images: [{ type: "image", mediaType: "image/png", data: imageBase64 }],
+  };
+  await expect.poll(() => page.evaluate(() => window.composerFixture.calls)).toEqual([delivery]);
+  const created = await page.evaluate(() => window.composerFixture.lastDeliveryId);
+  await page.evaluate(() => window.composerFixture.settle(true));
+  await expect(page.getByRole("heading", { name: "New chat", exact: true })).toBeVisible();
+  expect(page.url()).toContain(`/conversations/${created}`);
+  await expect(page.getByText(/Delivery rejected/)).toBeVisible();
+  await expect(message).toHaveValue("Inspect image");
+  await send.click();
+  await expect
+    .poll(() => page.evaluate(() => window.composerFixture.calls))
+    .toEqual([delivery, delivery]);
+  expect(await page.evaluate(() => window.composerFixture.lastDeliveryId)).toBe(created);
+  expect(await page.evaluate(() => window.composerFixture.creations)).toHaveLength(2);
+  await page.evaluate(() => window.composerFixture.settle());
+  await expect(message).toHaveValue("");
 });
 
 test.describe("coarse pointer project actions", () => {
@@ -4553,9 +4718,10 @@ test("creating a chat restores its hidden folder without clearing collapse prefe
   await project.locator(":scope > summary").hover();
   await project.getByRole("button", { name: "Hide project /work/b/repo", exact: true }).click();
   await page.getByRole("link", { name: "New conversation", exact: true }).click();
+  await page.getByRole("button", { name: "Project folder" }).click();
   await page.getByRole("textbox", { name: "Project folder" }).fill("/work/b/repo");
-  await page.getByRole("button", { name: "Create conversation", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "New chat", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await sendFirstMessage(page, "Resume this project");
   await expect(project).toHaveCount(1);
   await expect(project).not.toHaveAttribute("open");
 });
@@ -4870,23 +5036,87 @@ test("Worktrees saves its directory without changing other defaults", async ({ p
     .toEqual({ worktreeDirectory: null });
 });
 
-test("creation disables worktrees for non-Git folders and uses worktree creation for eligible ones", async ({
+test("home and New conversation share a draft in the default folder until first send", async ({
+  page,
+}) => {
+  await page.goto(url + "?composer&home");
+  const project = page.getByRole("button", { name: "Project folder", exact: true });
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await expect(page.getByRole("heading", { name: "New conversation", exact: true })).toBeVisible();
+  await expect(project).toHaveAttribute("title", "D:\\example");
+  await expect(project).toHaveText("example");
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+  await message.fill("Keep this draft");
+  await page.getByRole("link", { name: "New conversation", exact: true }).click();
+  await expect(page).toHaveURL(/\/new$/u);
+  await expect(message).toHaveValue("Keep this draft");
+  expect(await page.evaluate(() => window.composerFixture.creations)).toEqual([]);
+  await message.press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => window.composerFixture.calls))
+    .toEqual([{ text: "Keep this draft", intent: "send" }]);
+  expect(await page.evaluate(() => window.composerFixture.creations)).toMatchObject([
+    { cwd: "D:\\example" },
+  ]);
+  await page.evaluate(() => window.composerFixture.settle());
+  await expect(page.getByRole("heading", { name: "New chat", exact: true })).toBeVisible();
+});
+
+test("first send opens the created conversation when local storage fills up", async ({ page }) => {
+  await page.goto(url + "?composer&home");
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await message.fill("Send anyway");
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => {
+      throw new DOMException("Full", "QuotaExceededError");
+    };
+  });
+  await page.getByRole("button", { name: "Project folder" }).click();
+  const worktree = page.getByRole("checkbox", { name: "Start in a new Git worktree" });
+  await worktree.click();
+  await expect(worktree).not.toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("alert")).toContainText(/worktree/i);
+  await message.press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => window.composerFixture.calls))
+    .toEqual([{ text: "Send anyway", intent: "send" }]);
+  await page.evaluate(() => window.composerFixture.settle());
+  await expect(page.getByRole("heading", { name: "New chat", exact: true })).toBeVisible();
+});
+
+test("new chat offers a compact keyboard-accessible worktree checkbox in Git folders", async ({
   page,
 }) => {
   await page.goto(url + "?composer");
   await page.getByRole("link", { name: "New conversation", exact: true }).click();
+  await page.getByRole("button", { name: "Project folder" }).click();
   const folder = page.getByRole("textbox", { name: "Project folder", exact: true });
   const worktree = page.getByRole("checkbox", { name: "Start in a new Git worktree" });
+  const label = page.locator("label").filter({ has: worktree });
   await folder.fill("/not-git");
   await expect(worktree).toBeDisabled();
+  await expect(worktree).toHaveCSS("cursor", "default");
+  await expect(label).toHaveCSS("cursor", "default");
   await folder.fill("/source/repository");
   await expect(worktree).toBeEnabled();
-  await worktree.check();
-  await page.getByRole("button", { name: "Create conversation", exact: true }).click();
-  await expect
-    .poll(() => page.evaluate(() => window.composerFixture.worktreeSwitches))
-    .toEqual([{ kind: "create", cwd: "/source/repository" }]);
-  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
+  await worktree.hover();
+  await expect(worktree).toHaveCSS("cursor", "pointer");
+  await expect(label).toHaveCSS("cursor", "pointer");
+  const box = (await worktree.boundingBox())!;
+  expect(box.width).toBeGreaterThanOrEqual(14);
+  expect(box.width).toBeLessThan((await label.boundingBox())!.width * 0.3);
+  expect(box.width).toBe(box.height);
+  await worktree.press("Space");
+  await expect(worktree).toBeChecked();
+  await worktree.uncheck();
+  await expect(worktree).not.toBeChecked();
+  await page.keyboard.press("Escape");
+  await sendFirstMessage(page, "Use this directory");
+  expect(await page.evaluate(() => window.composerFixture.worktreeSwitches)).toEqual([]);
+  expect(await page.evaluate(() => window.composerFixture.creations)).toMatchObject([
+    { cwd: "/source/repository" },
+  ]);
 });
 
 test("feedback icons share Copy’s row and submit the actual conversation route", async ({

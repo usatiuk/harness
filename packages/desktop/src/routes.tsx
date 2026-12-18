@@ -36,7 +36,6 @@ import {
   type ReactNode,
 } from "react";
 import {
-  Form,
   Link,
   matchPath,
   NavLink,
@@ -45,6 +44,7 @@ import {
   useFetcher,
   useLoaderData,
   useNavigation,
+  useNavigate,
   useRouteError,
   useRouteLoaderData,
   useRevalidator,
@@ -534,10 +534,19 @@ export function createDesktopRouter(
       </section>
     );
   }
+  function savePreference(key: string, value: string): boolean {
+    try {
+      localStorage.setItem(key, value);
+      return true;
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "QuotaExceededError")) throw error;
+      return false;
+    }
+  }
   function Layout() {
     const { pathname, search } = useLocation();
     useEffect(() => {
-      localStorage.setItem(routeKey, pathname + search);
+      savePreference(routeKey, pathname + search);
     }, [pathname, search]);
     useSyncExternalStore(session.subscribeSidebar, session.sidebarSnapshot);
     useSyncExternalStore(session.subscribeConnection, session.connectionSnapshot);
@@ -618,20 +627,6 @@ export function createDesktopRouter(
       </SidebarLayout>
     );
   }
-  function Welcome() {
-    return (
-      <div className="welcome">
-        <h1>Start a conversation</h1>
-        <p>
-          Select a folder and a model to begin. Your conversations stay available in the sidebar.
-        </p>
-        <Link to="/new" className="new-conversation">
-          New conversation
-        </Link>
-        <Link to="/settings">Connect a provider</Link>
-      </div>
-    );
-  }
   function SandboxOptions({ selected }: { selected: string }) {
     const labels = { none: "None", native: "Native", docker: "Docker / devcontainer" };
     const backends = session.settings?.sandboxBackends;
@@ -650,171 +645,254 @@ export function createDesktopRouter(
       </>
     );
   }
+  function ModelPicker({
+    selection,
+    preset,
+    onModel,
+    onPreset,
+    creating,
+    modelDisabled = false,
+    presetDisabled = false,
+    children,
+  }: {
+    selection: string;
+    preset: string;
+    onModel: (value: string) => void;
+    onPreset: (value: string) => void;
+    creating?: boolean;
+    modelDisabled?: boolean;
+    presetDisabled?: boolean;
+    children?: ReactNode;
+  }) {
+    const model = selection.split("\u0000")[1];
+    const catalog = session.domain
+      .availableModels()
+      .find((entry) => modelKey(entry.provider, entry.model) === selection);
+    const presets = catalog?.presets ?? [];
+    return (
+      <PopoverControl
+        label="Model and preset"
+        layout="inspector"
+        align="start"
+        trigger={
+          <Button
+            variant="ghost"
+            className="composer-chip"
+            aria-label={
+              creating
+                ? "Choose model"
+                : `Model and preset: ${catalog?.label ?? model}${preset ? ` · ${preset}` : ""}`
+            }
+          >
+            <span>
+              {catalog?.label ?? model}
+              {preset
+                ? ` · ${presets.find((entry) => entry.value === preset)?.label ?? preset}`
+                : ""}
+            </span>
+            <ChevronDown size={12} aria-hidden="true" />
+          </Button>
+        }
+      >
+        <div className="picker-form">
+          <label>
+            Model
+            <ModelSelect
+              label={creating ? "New conversation model" : "Conversation model"}
+              models={session.domain.availableModels()}
+              providers={session.settings?.providers ?? []}
+              value={selection}
+              disabled={modelDisabled}
+              onValueChange={onModel}
+            />
+          </label>
+          <p className="field-hint">
+            {catalog?.contextWindow
+              ? `${catalog.contextWindow.toLocaleString()} context`
+              : catalog?.maxInputTokens
+                ? catalog.maxInputTokens.toLocaleString() + " input tokens"
+                : "Context capacity unknown"}
+            {catalog?.reasoning?.supported ? " · Reasoning supported" : ""}
+          </p>
+        </div>
+        {(presets.length > 0 || preset) && (
+          <div className="picker-form">
+            <label>
+              Preset
+              <Select
+                aria-label={creating ? "New conversation preset" : "Conversation preset"}
+
+                value={preset ?? ""}
+                disabled={presetDisabled}
+                onValueChange={onPreset}
+              >
+                <SelectItem value="">Default</SelectItem>
+                {preset && !presets.some((entry) => entry.value === preset) && (
+                  <SelectItem value={preset}>{preset} — unavailable</SelectItem>
+                )}
+                {presets.map((entry) => (
+                  <SelectItem key={entry.value} value={entry.value}>
+                    {entry.label ?? entry.value}
+                  </SelectItem>
+                ))}
+              </Select>
+            </label>
+          </div>
+        )}
+        {children}
+      </PopoverControl>
+    );
+  }
   function NewConversation() {
-    const { settings } = useRouteLoaderData<RootData>("app")!;
     const [search] = useSearchParams();
-    const location = useLocation();
-    const projectDirectory = search.get("cwd");
-    const [cwd, setCwd] = useState(
+    const { key } = useLocation();
+    return <ConversationSetup key={key} projectDirectory={search.get("cwd")} />;
+  }
+  function ConversationSetup({ projectDirectory }: { projectDirectory: string | null }) {
+    const { settings } = useRouteLoaderData<RootData>("app")!;
+    const navigate = useNavigate();
+    const mounted = useRef(false);
+    useEffect(() => {
+      mounted.current = true;
+      return () => {
+        mounted.current = false;
+      };
+    }, []);
+    const [cwd, changeDirectory] = useState(
       projectDirectory ??
         localStorage.getItem(session.storageKey("last-directory")) ??
         settings.cwd,
     );
-    useEffect(() => {
-      if (projectDirectory !== null) setCwd(projectDirectory);
-    }, [projectDirectory, location.key]);
+    const worktreeKey = (path: string) => session.storageKey("draft-worktree:" + path);
+    const restoreWorktree = (path: string) => localStorage.getItem(worktreeKey(path)) === "1";
+    const [newWorktree, setNewWorktree] = useState(() => restoreWorktree(cwd));
+    function setCwd(path: string) {
+      changeDirectory(path);
+      setNewWorktree(restoreWorktree(path));
+    }
     const navigation = useNavigation();
     const defaultModel = settings.settings.model ?? session.domain.defaultModel();
     const [selection, setSelection] = useState(modelKey(defaultModel.provider, defaultModel.model));
     const [preset, setPreset] = useState(defaultModel.preset ?? "");
-    const catalog = session.domain
-      .availableModels()
-      .find((model) => modelKey(model.provider, model.model) === selection);
-    const presets = catalog?.presets ?? [];
-    const [backend, setBackend] = useState<string>(settings.settings.sandbox);
-    const [toolMode, setToolMode] = useState<string>(settings.settings.toolMode);
     const available = session.domain
       .availableModels()
       .some((model) => modelKey(model.provider, model.model) === selection);
+    const [backend, setBackend] = useState<string>(settings.settings.sandbox);
+    const [toolMode, setToolMode] = useState<string>(settings.settings.toolMode);
     const [error, setError] = useState<string>();
-    return (
-      <section className="page new-page">
-        <div className="page-heading">
-          <h1>New conversation</h1>
-        </div>
-        <p className="page-lead">
-          Choose a project folder to give your conversation a place to work.
-        </p>
-        <Form method="post" className="creation-form">
-          <div className="folder-field">
-            <label>
-              Project folder
-              <Input
-                name="cwd"
-                value={cwd}
-                onChange={(event) => setCwd(event.target.value)}
-                required
-              />
-            </label>
-            {connections.local && (
-              <Button
-                type="button"
-                onClick={() => {
-                  void open({ directory: true, multiple: false, title: "Choose project folder" })
-                    .then((path) => {
-                      if (typeof path === "string") setCwd(path);
-                    })
-                    .catch((cause: unknown) => setError(errorMessage(cause)));
-                }}
-              >
-                <FolderOpen size={15} aria-hidden="true" /> Choose folder…
-              </Button>
-            )}
-            {!connections.local && (
-              <p className="muted">Enter a project path on {connections.label}.</p>
-            )}
-          </div>
-          <NewWorktreeOption session={session} cwd={cwd} />
-          <Input type="hidden" name="model" value={selection} />
-          <Input type="hidden" name="preset" value={preset} />
-          <Input type="hidden" name="sandbox" value={backend} />
-          <Input type="hidden" name="toolMode" value={toolMode} />
-          <div className="creation-footer">
-            <div className="creation-options">
-              <PopoverControl
-                label="New conversation model"
-                align="start"
-                trigger={
-                  <Button variant="ghost" size="sm" aria-label="Choose model">
-                    <span>
-                      {session.domain
-                        .availableModels()
-                        .find((model) => modelKey(model.provider, model.model) === selection)
-                        ?.label ?? selection.split("\u0000")[1]}
-                    </span>
-                    <ChevronDown size={12} aria-hidden="true" />
-                  </Button>
-                }
-              >
-                <label>
-                  Model
-                  <ModelSelect
-                    label="New conversation model"
-                    models={session.domain.availableModels()}
-                    providers={session.settings?.providers ?? []}
-                    value={selection}
-                    onValueChange={(next) => {
-                      setSelection(next);
-                      setPreset("");
-                    }}
-                  />
-                </label>
-                {(presets.length > 0 || preset) && (
-                  <label>
-                    Preset
-                    <Select
-                      aria-label="New conversation preset"
-                      value={preset}
-                      onValueChange={(next) => setPreset(next)}
-                    >
-                      <SelectItem value="">Default</SelectItem>
-                      {preset && !presets.some((entry) => entry.value === preset) && (
-                        <SelectItem value={preset}>{preset} — unavailable</SelectItem>
-                      )}
-                      {presets.map((entry) => (
-                        <SelectItem key={entry.value} value={entry.value}>
-                          {entry.label ?? entry.value}
-                        </SelectItem>
-                      ))}
-                    </Select>
-                  </label>
-                )}
-              </PopoverControl>
-              <PopoverControl
-                label="New conversation execution"
-                align="start"
-                trigger={
-                  <Button variant="ghost" size="sm" aria-label="Choose execution options">
-                    {backend === "docker" ? "Docker" : backend === "native" ? "Native" : "None"}
-                    <ChevronDown size={12} aria-hidden="true" />
-                  </Button>
-                }
-              >
-                <div className="form-grid">
-                  <label>
-                    Sandbox
-                    <Select value={backend} onValueChange={(next) => setBackend(next)}>
-                      <SandboxOptions selected={backend} />
-                    </Select>
-                  </label>
-                  <label>
-                    Tool interface
-                    <Select value={toolMode} onValueChange={(next) => setToolMode(next)}>
-                      <SelectItem value="hybrid">Hybrid</SelectItem>
-                      <SelectItem value="code-only">Code only</SelectItem>
-                    </Select>
-                  </label>
-                </div>
-              </PopoverControl>
-            </div>
+    const disabled =
+      !cwd.trim() ||
+      !available ||
+      !settings.sandboxBackends.some((mode) => mode === backend) ||
+      navigation.state !== "idle" ||
+      Boolean(session.disconnected);
+    const folder = (
+      <>
+        <div className="folder-field">
+          <label>
+            Project folder
+            <Input value={cwd} onChange={(event) => setCwd(event.target.value)} required />
+          </label>
+          {connections.local && (
             <Button
-              type="submit"
-              variant="accent"
-              disabled={
-                !available ||
-                !settings.sandboxBackends.some((mode) => mode === backend) ||
-                navigation.state !== "idle" ||
-                Boolean(session.disconnected)
-              }
+              type="button"
+              onClick={() => {
+                void open({ directory: true, multiple: false, title: "Choose project folder" })
+                  .then((path) => {
+                    if (typeof path === "string") setCwd(path);
+                  })
+                  .catch((cause: unknown) => setError(errorMessage(cause)));
+              }}
             >
-              {navigation.state !== "idle" ? "Creating…" : "Create conversation"}
+              <FolderOpen size={15} aria-hidden="true" /> Choose folder…
             </Button>
+          )}
+          {!connections.local && (
+            <p className="muted">Enter a project path on {connections.label}.</p>
+          )}
+        </div>
+        <NewWorktreeOption
+          session={session}
+          cwd={cwd}
+          selected={newWorktree}
+          setSelected={(selected) => {
+            if (selected && !savePreference(worktreeKey(cwd), "1")) {
+              setError("Local storage is full. The new worktree option was not selected.");
+              return;
+            }
+            if (!selected) localStorage.removeItem(worktreeKey(cwd));
+            setError(undefined);
+            setNewWorktree(selected);
+          }}
+        />
+      </>
+    );
+    const controls = (
+      <>
+        <PopoverControl
+          label="Project folder"
+          align="start"
+          trigger={
+            <Button
+              variant="ghost"
+              size="sm"
+              className="composer-chip"
+              aria-label="Project folder"
+              title={cwd}
+            >
+              <FolderOpen size={14} />
+              <span>{basename(cwd) || "Choose folder"}</span>
+              <ChevronDown size={12} />
+            </Button>
+          }
+        >
+          <div className="picker-form">{folder}</div>
+        </PopoverControl>
+        {newWorktree && <span className="muted">Worktree</span>}
+        <ModelPicker
+          creating
+          selection={selection}
+          preset={preset}
+          onModel={(next) => {
+            setSelection(next);
+            setPreset("");
+          }}
+          onPreset={setPreset}
+        />
+        <PopoverControl
+          label="New conversation execution"
+          align="start"
+          trigger={
+            <Button variant="ghost" className="composer-chip" aria-label="Choose execution options">
+              {backend === "docker" ? "Docker" : backend === "native" ? "Native" : "None"}
+              <ChevronDown size={12} aria-hidden="true" />
+            </Button>
+          }
+        >
+          <div className="form-grid">
+            <label>
+              Sandbox
+              <Select value={backend} onValueChange={(next) => setBackend(next)}>
+                <SandboxOptions selected={backend} />
+              </Select>
+            </label>
+            <label>
+              Tool interface
+              <Select value={toolMode} onValueChange={(next) => setToolMode(next)}>
+                <SelectItem value="hybrid">Hybrid</SelectItem>
+                <SelectItem value="code-only">Code only</SelectItem>
+              </Select>
+            </label>
           </div>
-        </Form>
+        </PopoverControl>
+      </>
+    );
+    const notices = (
+      <>
         {!available && (
           <p role="status" className="muted">
             The selected model is unavailable in this server. Restart after connecting its provider,
-            or select an available model.
+            or select an available model. <Link to="/settings">Connect a provider</Link>
           </p>
         )}
         {error && (
@@ -825,7 +903,63 @@ export function createDesktopRouter(
         {backend === "docker" && (
           <p className="muted">Docker uses this folder’s devcontainer configuration.</p>
         )}
-      </section>
+      </>
+    );
+    return (
+      <ConversationCanvas
+        rows={[]}
+        running={false}
+        renderRow={() => null}
+        history={null}
+        header={
+          <header className="conversation-header">
+            <div className="conversation-heading">
+              <div className="conversation-title-display">
+                <h1>New conversation</h1>
+              </div>
+            </div>
+          </header>
+        }
+        dock={
+          <Composer
+            start={{
+              key: draftKey("new:" + cwd),
+              disabled,
+              notices,
+              controls,
+              create: async (moveTo) => {
+                const [provider, model] = selection.split("\u0000");
+                await session.client.peer.request(
+                  appSettingsUpdateRequest,
+                  appSettingsUpdateRequest.params.parse({
+                    model: { provider, model, preset: preset || null },
+                    sandbox: backend,
+                    toolMode,
+                  }),
+                );
+                if (mounted.current) void router.revalidate();
+                const id = await session.create(
+                  cwd,
+                  selection,
+                  backend,
+                  toolMode,
+                  preset,
+                  newWorktree,
+                  (id) => {
+                    moveTo(draftKey(id));
+                    localStorage.removeItem(worktreeKey(cwd));
+                    savePreference(session.storageKey("last-directory"), cwd);
+                    if (mounted.current && router.state.navigation.state === "idle")
+                      void navigate("/conversations/" + id, { replace: true });
+                  },
+                );
+                await session.load(id);
+                return id;
+              },
+            }}
+          />
+        }
+      />
     );
   }
 
@@ -838,10 +972,7 @@ export function createDesktopRouter(
     const sandboxTrigger = useRef<HTMLButtonElement>(null);
     const id = view.conversation.id;
     const selected = view.conversation.config.model;
-    const catalog = session.domain
-      .availableModels()
-      .find((entry) => entry.provider === selected.provider && entry.model === selected.model);
-    const presets = catalog?.presets ?? [];
+
     const backend =
       (view.conversation.config.plugins?.["sandbox"] as { backend?: string } | undefined)
         ?.backend ?? "none";
@@ -850,90 +981,27 @@ export function createDesktopRouter(
     return (
       <>
         <div className="conversation-controls">
-          <PopoverControl
-            label="Model and preset"
-            layout="inspector"
-            align="start"
-            trigger={
-              <Button
-                variant="ghost"
-                className="composer-chip"
-                aria-label={`Model and preset: ${catalog?.label ?? selected.model}${selected.preset ? ` · ${selected.preset}` : ""}`}
-              >
-                <span>
-                  {catalog?.label ?? selected.model}
-                  {selected.preset
-                    ? ` · ${presets.find((entry) => entry.value === selected.preset)?.label ?? selected.preset}`
-                    : ""}
-                </span>
-                <ChevronDown size={12} aria-hidden="true" />
-              </Button>
+          <ModelPicker
+            selection={modelKey(selected.provider, selected.model)}
+            preset={selected.preset ?? ""}
+            modelDisabled={disabled || model.state !== "idle"}
+            presetDisabled={disabled || preset.state !== "idle"}
+            onModel={(next) =>
+              void model.submit(
+                { intent: "model", conversationId: id, model: next },
+                { method: "post", action: "/actions" },
+              )
+            }
+            onPreset={(next) =>
+              void preset.submit(
+                { intent: "preset", conversationId: id, preset: next },
+                { method: "post", action: "/actions" },
+              )
             }
           >
-            <model.Form method="post" action="/actions" className="picker-form">
-              <Input type="hidden" name="intent" value="model" />
-              <Input type="hidden" name="conversationId" value={id} />
-              <label>
-                Model
-                <ModelSelect
-                  label="Conversation model"
-                  models={session.domain.availableModels()}
-                  providers={session.settings?.providers ?? []}
-                  name="model"
-                  value={modelKey(selected.provider, selected.model)}
-                  disabled={disabled || model.state !== "idle"}
-                  onValueChange={(next) => {
-                    void model.submit(
-                      { intent: "model", conversationId: id, model: next },
-                      { method: "post", action: "/actions" },
-                    );
-                  }}
-                />
-              </label>
-              <p className="field-hint">
-                {catalog?.contextWindow
-                  ? `${catalog.contextWindow.toLocaleString()} context`
-                  : "Context capacity unknown"}
-                {catalog?.reasoning?.supported ? " · Reasoning supported" : ""}
-              </p>
-            </model.Form>
-            {(presets.length > 0 || selected.preset) && (
-              <preset.Form method="post" action="/actions" className="picker-form">
-                <Input type="hidden" name="intent" value="preset" />
-                <Input type="hidden" name="conversationId" value={id} />
-                <label>
-                  Preset
-                  <Select
-                    aria-label="Conversation preset"
-                    name="preset"
-                    value={selected.preset ?? ""}
-                    disabled={disabled || preset.state !== "idle"}
-                    onValueChange={(next) => {
-                      void preset.submit(
-                        { intent: "preset", conversationId: id, preset: next },
-                        { method: "post", action: "/actions" },
-                      );
-                    }}
-                  >
-                    <SelectItem value="">Default</SelectItem>
-                    {selected.preset &&
-                      !presets.some((entry) => entry.value === selected.preset) && (
-                        <SelectItem value={selected.preset}>
-                          {selected.preset} — unavailable
-                        </SelectItem>
-                      )}
-                    {presets.map((entry) => (
-                      <SelectItem key={entry.value} value={entry.value}>
-                        {entry.label ?? entry.value}
-                      </SelectItem>
-                    ))}
-                  </Select>
-                </label>
-              </preset.Form>
-            )}
             <ActionFeedback data={model.data} />
             <ActionFeedback data={preset.data} />
-          </PopoverControl>
+          </ModelPicker>
           <PopoverControl
             label="Sandbox controls"
             layout="inspector"
@@ -1718,11 +1786,25 @@ export function createDesktopRouter(
     );
   }
   const Composer = memo(
-    function Composer({ view }: { view: ConversationSnapshot }) {
+    function Composer({
+      view,
+      start,
+    }:
+      | { view: ConversationSnapshot; start?: never }
+      | {
+          view?: never;
+          start: {
+            key: string;
+            disabled: boolean;
+            notices: ReactNode;
+            controls: ReactNode;
+            create: (moveTo: (key: string) => void) => Promise<ConversationId>;
+          };
+        }) {
       useSyncExternalStore(session.subscribeConnection, session.connectionSnapshot);
       const stop = useFetcher<ActionResult>();
-      const id = view.conversation.id;
-      const key = draftKey(id);
+      const key = view ? draftKey(view.conversation.id) : start.key;
+      const pendingInput = view?.state.pendingInput ?? [];
       const {
         text,
         images,
@@ -1788,25 +1870,27 @@ export function createDesktopRouter(
         observer.observe(textarea.current!);
         return () => observer.disconnect();
       }, []);
-      const running = view.state.turn.status === "running";
+      const running = view?.state.turn.status === "running";
       const preferences = useComposerPreferences();
       const defaultDelivery = running ? "steer" : "send";
       const busy = pending !== null || stop.state !== "idle";
       const disabled =
         (!text.trim() && images.length === 0) ||
+        start?.disabled ||
         busy ||
         readingImages > 0 ||
         Boolean(session.disconnected);
       const stopping = running && !text.trim() && images.length === 0;
-      const hasPendingInput = view.state.pendingInput.length > 0;
-      const backgroundInput = view.state.pendingInput.filter(
-        (input) => input.source.kind === "plugin",
-      );
+      const hasPendingInput = pendingInput.length > 0;
+      const backgroundInput = pendingInput.filter((input) => input.source.kind === "plugin");
       const submit = (delivery: "send" | "queue" | "steer") => {
         if (disabled) return;
         void submitDraft(
           key,
-          ({ text, images }) => session.deliver(id, text.trim(), delivery, images),
+          async ({ text, images }, moveTo) => {
+            const id = view ? view.conversation.id : await start.create(moveTo);
+            await session.deliver(id, text.trim(), delivery, images);
+          },
           (error) =>
             session.client.peer.ready
               ? errorMessage(error)
@@ -1815,16 +1899,17 @@ export function createDesktopRouter(
         textarea.current?.focus();
       };
       const interrupt = () => {
-        if (!running || stop.state !== "idle" || session.disconnected) return;
+        if (!view || !running || stop.state !== "idle" || session.disconnected) return;
         const data = new FormData();
         data.set("intent", "stop");
-        data.set("conversationId", id);
+        data.set("conversationId", view.conversation.id);
         void stop.submit(data, { method: "post", action: "/actions" });
       };
       return (
         <div className="composer-wrap">
           <div
             className="composer"
+            inert={!!start && busy}
             onDragOver={(event) => {
               if (event.dataTransfer.types.includes("Files")) event.preventDefault();
             }}
@@ -1859,9 +1944,9 @@ export function createDesktopRouter(
               />
             )}
             {attachmentError && <p role="alert">{attachmentError}</p>}
-            {view.state.pendingInput.length > 0 && (
+            {pendingInput.length > 0 && (
               <div className="pending-input">
-                {view.state.pendingInput
+                {pendingInput
                   .filter((input) => input.source.kind === "user")
                   .map((input, index) => (
                     <div key={index}>
@@ -1900,7 +1985,8 @@ export function createDesktopRouter(
                 ref={textarea}
                 name="text"
                 aria-label="Message"
-                placeholder="Ask a follow-up…"
+                autoFocus={!!start}
+                placeholder={view ? "Ask a follow-up…" : "Message Harness…"}
                 value={text}
                 rows={2}
                 onChange={(event) => {
@@ -1942,7 +2028,7 @@ export function createDesktopRouter(
                 icon={Paperclip}
                 onClick={() => imagePicker.current?.click()}
               />
-              <ConversationControls view={view} />
+              {view ? <ConversationControls view={view} /> : start.controls}
               <PopoverControl
                 label="Composer settings"
                 layout="inspector"
@@ -1952,11 +2038,13 @@ export function createDesktopRouter(
                 <ComposerSettings />
               </PopoverControl>
               <div className="composer-send">
-                <ContextUsage
-                  state={view.state}
-                  models={session.domain.availableModels()}
-                  selected={view.conversation.config.model}
-                />
+                {view && (
+                  <ContextUsage
+                    state={view.state}
+                    models={session.domain.availableModels()}
+                    selected={view.conversation.config.model}
+                  />
+                )}
                 <Button
                   variant="accent"
                   size="sm"
@@ -1994,6 +2082,7 @@ export function createDesktopRouter(
                 </Button>
               </div>
             </div>
+            {start?.notices}
             {storageFull && (
               <p role="alert" className="error">
                 Draft storage is full. Your latest text is only in memory; send or copy it before
@@ -2012,7 +2101,7 @@ export function createDesktopRouter(
             )}
             <ActionFeedback data={stop.data} />
           </div>
-          {preferences.showStats && (
+          {view && preferences.showStats && (
             <div className="composer-footer">
               <LastTurnStats state={view.state} />
             </div>
@@ -2020,11 +2109,11 @@ export function createDesktopRouter(
         </div>
       );
     },
-    (previous, next) =>
-      previous.view.conversation === next.view.conversation &&
-      composerFields.every((field) =>
-        Object.is(previous.view.state[field], next.view.state[field]),
-      ),
+    ({ view: previous }, { view: next }) =>
+      !!previous &&
+      !!next &&
+      previous.conversation === next.conversation &&
+      composerFields.every((field) => Object.is(previous.state[field], next.state[field])),
   );
 
   const EarlierHistory = memo(function EarlierHistory({
@@ -2485,7 +2574,7 @@ export function createDesktopRouter(
       </section>
     );
   }
-  return createSessionRouter(
+  const router = createSessionRouter(
     [
       {
         id: "app",
@@ -2513,40 +2602,8 @@ export function createDesktopRouter(
         ErrorBoundary: RouteError,
         HydrateFallback: () => <div className="startup">Loading {APP_NAME}…</div>,
         children: [
-          { index: true, Component: Welcome },
-          {
-            path: "new",
-            Component: NewConversation,
-            action: async ({ request }) => {
-              const data = await request.formData();
-              const cwd = field(data, "cwd");
-              const [provider, model] = field(data, "model").split("\u0000");
-              if (
-                !session.domain
-                  .availableModels()
-                  .some((entry) => entry.provider === provider && entry.model === model)
-              )
-                throw new Error("Select an available model");
-              const id = await session.create(
-                cwd,
-                field(data, "model"),
-                field(data, "sandbox"),
-                field(data, "toolMode"),
-                field(data, "preset"),
-                data.get("newWorktree") === "on",
-              );
-              await session.client.peer.request(
-                appSettingsUpdateRequest,
-                appSettingsUpdateRequest.params.parse({
-                  model: { provider, model, preset: field(data, "preset") || null },
-                  sandbox: field(data, "sandbox"),
-                  toolMode: field(data, "toolMode"),
-                }),
-              );
-              localStorage.setItem(session.storageKey("last-directory"), cwd);
-              return redirect(`/conversations/${id}`);
-            },
-          },
+          { index: true, Component: NewConversation },
+          { path: "new", Component: NewConversation },
           {
             path: "conversations/:conversationId",
             Component: ConversationPage,
@@ -2573,4 +2630,5 @@ export function createDesktopRouter(
     ],
     routeKey,
   );
+  return router;
 }

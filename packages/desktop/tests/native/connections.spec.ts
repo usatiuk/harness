@@ -10,7 +10,13 @@ import { stopServer, runRemote, shellQuote } from "@harness/connections/node";
 import { clientConfigSchema, type Host } from "@harness/connections";
 import { httpFixture } from "../../../mcp/src/testing-fixture.ts";
 import { NativeApplication } from "./application.ts";
-import { expandWorkGroup, manageConnections, switchHost, settingsSection } from "./controls.ts";
+import {
+  expandWorkGroup,
+  manageConnections,
+  setProjectFolder,
+  switchHost,
+  settingsSection,
+} from "./controls.ts";
 
 test.skip(process.platform !== "win32", "Native CDP requires Windows WebView2");
 test("cold startup reports real MCP work, stable controls and retained timings", async ({}, info) => {
@@ -53,7 +59,7 @@ test("cold startup reports real MCP work, stable controls and retained timings",
     expect(await cancel.boundingBox()).toEqual(position);
     await page.screenshot({ path: info.outputPath("slow-start.png") });
     release();
-    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "New conversation" })).toBeVisible();
     await manageConnections(page);
     await page.getByText("Startup details", { exact: true }).click();
     await expect(
@@ -83,7 +89,7 @@ test("packaged Local starts outside the checkout and reuses its standalone cache
       directory,
     );
     await expect.poll(() => readDiscovery(home), { timeout: 60_000 }).not.toBeNull();
-    await expect(app.page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await expect(app.page.getByRole("heading", { name: "New conversation" })).toBeVisible();
     await app.page.getByRole("link", { name: "Settings", exact: true }).click();
     await settingsSection(app.page, "Application");
     await expect(
@@ -103,7 +109,7 @@ test("packaged Local starts outside the checkout and reuses its standalone cache
       directory,
     );
     await expect.poll(() => readDiscovery(home), { timeout: 60_000 }).not.toBeNull();
-    await expect(app.page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await expect(app.page.getByRole("heading", { name: "New conversation" })).toBeVisible();
     const second = await readDiscovery(home);
     if (!second) throw new Error("Missing restarted standalone owner discovery");
     expect(second.buildId).toBe(first.buildId);
@@ -130,7 +136,7 @@ test("host switcher starts with Local and connection editing survives a disconne
   const app = await NativeApplication.launch(profile, info.outputPath("application"), home);
   try {
     const page = app.page;
-    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "New conversation" })).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Switch host: Local", exact: true }),
     ).toBeVisible();
@@ -173,7 +179,7 @@ test("host switcher starts with Local and connection editing survives a disconne
     await expect(dialog.getByRole("button", { name: "Workstation", exact: true })).toBeVisible();
     await dialog.getByRole("button", { name: "Done", exact: true }).click();
     await page.getByRole("button", { name: "Reconnect", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "New conversation" })).toBeVisible();
     const owner = await readDiscovery(home);
     if (!owner) throw new Error("Missing owner discovery");
     await app.close();
@@ -196,7 +202,7 @@ test("stop-on-exit keeps another client alive and stops only the last local owne
   const first = await NativeApplication.launch(profile, info.outputPath("first"), home);
   let second: NativeApplication | undefined;
   try {
-    await expect(first.page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await expect(first.page.getByRole("heading", { name: "New conversation" })).toBeVisible();
     const identity = await readDiscovery(home);
     if (!identity) throw new Error("Missing owner");
     second = await NativeApplication.launch(
@@ -204,7 +210,7 @@ test("stop-on-exit keeps another client alive and stops only the last local owne
       info.outputPath("second"),
       home,
     );
-    await expect(second.page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await expect(second.page.getByRole("heading", { name: "New conversation" })).toBeVisible();
     await first.page.getByRole("link", { name: "Settings", exact: true }).click();
     await settingsSection(first.page, "Application");
     await expect(
@@ -240,7 +246,7 @@ test("stop-on-exit closes a native bridge before its RPC initialization", async 
   const app = await NativeApplication.launch(profile, info.outputPath("application"), home);
   try {
     await expect.poll(() => readDiscovery(home), { timeout: 60_000 }).not.toBeNull();
-    await expect(app.page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await expect(app.page.getByRole("heading", { name: "New conversation" })).toBeVisible();
     await app.page.getByRole("link", { name: "Settings", exact: true }).click();
     await settingsSection(app.page, "Application");
     await expect(
@@ -320,7 +326,7 @@ test("desktop cancels a stalled real WSL provisioning process and keeps Local us
     await test.step(
       "Wait for Local readiness",
       async () => {
-        await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+        await expect(page.getByRole("heading", { name: "New conversation" })).toBeVisible();
       },
       { timeout: 10_000 },
     );
@@ -421,7 +427,7 @@ test("a real WSL conversation keeps its approval across host switching and deskt
   try {
     app = await NativeApplication.launch(profile, info.outputPath("first"), home, profile, env);
     const page = app.page;
-    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "New conversation" })).toBeVisible();
     await manageConnections(page);
     const dialog = page.getByRole("dialog", { name: "Connections" });
     await dialog.getByRole("button", { name: "Add WSL" }).click();
@@ -429,7 +435,12 @@ test("a real WSL conversation keeps its approval across host switching and deskt
     await dialog.getByRole("combobox", { name: "Distribution", exact: true }).click();
     await page.getByRole("option", { name: distribution!, exact: true }).click();
     await dialog.getByRole("button", { name: "Save & connect", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible({
+    await expect(
+      page.getByRole("button", { name: "Switch host: WSL work", exact: true }),
+    ).toBeVisible({
+      timeout: 60_000,
+    });
+    await expect(page.getByRole("heading", { name: "New conversation" })).toBeVisible({
       timeout: 60_000,
     });
     const config = clientConfigSchema.parse(
@@ -438,9 +449,7 @@ test("a real WSL conversation keeps its approval across host switching and deskt
     const remoteId = config.selectedHostId;
     expect(remoteId).not.toBe("local");
     const originalOwner = (await owner())!;
-    await page.getByRole("link", { name: "New conversation", exact: true }).first().click();
-    await page.getByLabel("Project folder").fill(`${remoteRoot}/project`);
-    await page.getByRole("button", { name: "Create conversation", exact: true }).click();
+    await setProjectFolder(page, `${remoteRoot}/project`);
     await page.getByRole("textbox", { name: "Message", exact: true }).fill("remote-work-marker");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByRole("region", { name: "Approval request" })).toContainText(
@@ -449,7 +458,7 @@ test("a real WSL conversation keeps its approval across host switching and deskt
     const conversationUrl = page.url();
     await page.getByRole("textbox", { name: "Message", exact: true }).fill("remote draft");
     await switchHost(page, "Local");
-    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "New conversation" })).toBeVisible();
     await switchHost(page, "WSL work");
     await expect(page.getByRole("region", { name: "Approval request" })).toBeVisible();
     await expect(page).toHaveURL(conversationUrl);

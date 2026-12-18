@@ -38,7 +38,7 @@ it("keeps edits and delivery usable at storage quota until the text is durable a
     edit("another long input");
     const deliver = vi.fn().mockResolvedValue(undefined);
     await drafts.submitDraft("chat", deliver, String);
-    expect(deliver).toHaveBeenCalledWith({ text: "another long input", images: [] });
+    expect(deliver.mock.calls[0]?.[0]).toEqual({ text: "another long input", images: [] });
     expect(drafts.getDraft("chat")).toMatchObject({ pending: null, storageFull: false });
     expect(storage.has("chat")).toBe(false);
   } finally {

@@ -34,6 +34,8 @@ declare global {
   interface Window {
     composerFixture: {
       calls: Delivery[];
+      lastDeliveryId?: ConversationId;
+      failCreation: boolean;
       feedbackCalls: unknown[];
       feedbackClears: number;
       failFeedbackClear: boolean;
@@ -268,7 +270,8 @@ const domain = {
     sidebarRows.push(conversation);
     return { conversation, draft: [{ type: "text" as const, text: user.text }] };
   },
-  deliver(_id: ConversationId, text: string, intent: DeliveryIntent, images?: ImageContent[]) {
+  deliver(id: ConversationId, text: string, intent: DeliveryIntent, images?: ImageContent[]) {
+    window.composerFixture.lastDeliveryId = id;
     calls.push({ text, intent, ...(images?.length ? { images } : {}) });
     return new Promise<void>((resolve, reject) => {
       if (intent === "interrupt") {
@@ -538,29 +541,19 @@ const session = {
     },
     async create(params: Parameters<DesktopSession["client"]["create"]>[0]) {
       creations.push(params);
-      if (sidebarRows.length) {
-        const row = {
-          ...view.conversation,
-          id: "sidebar-created" as ConversationId,
-          workspaceRoot: params?.cwd ?? null,
-          lastUsedAt: 2000,
-          title: "New chat",
-        };
-        sidebarRows.unshift(row);
-        session.recents.rows.unshift(row);
-        return {
-          ...row,
-          config: {
-            instructions: "Fixture",
-            model: { provider: "fixture", model: "test", preset: null },
-            tools: null,
-            plugins: {},
-            compaction: null,
-          },
-        };
-      }
-      return {
+      if (window.composerFixture.failCreation) throw new Error("Creation rejected");
+      const row = {
         ...view.conversation,
+        id: `created-${creations.length}` as ConversationId,
+        workspaceRoot: params?.cwd ?? null,
+        lastUsedAt: 2000 + creations.length,
+        title: "New chat",
+      };
+      sidebarRows.unshift(row);
+      session.recents.rows.unshift(row);
+      session.views.set(row.id, new ConversationView(row));
+      return {
+        ...row,
         config: {
           instructions: "Fixture",
           model: { provider: "fixture", model: "test", preset: null },
@@ -775,6 +768,7 @@ const session = {
   },
 };
 window.composerFixture = {
+  failCreation: false,
   changeModes: [],
   showDelayedChanges() {
     changePaths = ["large.ts", "target.ts", "last.ts"];
@@ -1828,7 +1822,8 @@ window.composerFixture = {
     changed();
   },
 };
-localStorage.setItem(session.storageKey("route"), `/conversations/${id}`);
+if (!new URLSearchParams(location.search).has("home"))
+  localStorage.setItem(session.storageKey("route"), `/conversations/${id}`);
 const drafts = createComposerDrafts();
 const createFixtureRouter = () =>
   createDesktopRouter(session as unknown as DesktopSession, drafts, {

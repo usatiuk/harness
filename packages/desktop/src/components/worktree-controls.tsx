@@ -343,13 +343,22 @@ export function ManagedDockerEnvironments({ session }: { session: DesktopSession
   );
 }
 
-export function NewWorktreeOption({ session, cwd }: { session: DesktopSession; cwd: string }) {
+export function NewWorktreeOption({
+  session,
+  cwd,
+  selected,
+  setSelected,
+}: {
+  session: DesktopSession;
+  cwd: string;
+  selected: boolean;
+  setSelected: (value: boolean) => void;
+}) {
   const [result, setResult] = useState<{
     cwd: string;
     repository: string | null;
     error?: string;
   }>();
-  const [selected, setSelected] = useState(false);
   useEffect(() => {
     let current = true;
     void session.plugins.worktreeRepository(cwd).then(
@@ -374,9 +383,8 @@ export function NewWorktreeOption({ session, cwd }: { session: DesktopSession; c
     <>
       <Checkbox
         label="Start in a new Git worktree"
-        name="newWorktree"
-        disabled={!eligible}
-        checked={eligible && selected}
+        disabled={!eligible && !selected}
+        checked={selected}
         onChange={(event) => setSelected(event.currentTarget.checked)}
       />
       {result?.cwd === cwd && result.error && <p role="alert">{result.error}</p>}

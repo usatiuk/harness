@@ -333,7 +333,11 @@ The 2026-10-20 transcript regression opens all 30 ordered pairs across context,
 compaction, shell, tool, reasoning and plugin disclosures with click/Enter/Space,
 requiring exclusive inner expansion while outer Working remains open. The project
 (+) case covers expanded/collapsed groups, keyboard activation, existing `/new`
-query navigation and the submitted creation directory. Scroll-boundary cases
+query navigation and independent folder drafts. Project composer cases cover
+first send, duplicate submission, model and sandbox choices, worktree creation,
+and image recovery after creation or delivery fails. Home and New conversation
+share a folder draft. First send also runs with local storage at quota.
+Scroll-boundary cases
 check explicit root overflow/overscroll policy, fixed document/chrome geometry
 under boundary/diagonal wheel input, and continued local transcript/sidebar/
 settings scrolling in custom/native/fullscreen CSS modes. Missing root policy

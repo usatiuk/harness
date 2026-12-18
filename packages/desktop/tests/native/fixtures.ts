@@ -102,7 +102,7 @@ export async function seedChildOnlyPages(home: string, workspace: string) {
 export async function commandProvider(
   home: string,
   command: string,
-  options: { reviewer?: boolean } = {},
+  options: { reviewer?: boolean; gate?: Promise<void> } = {},
 ) {
   const reviews: Array<{ model: string; temperature?: number }> = [];
   let invocation = 0;
@@ -113,6 +113,10 @@ export async function commandProvider(
       body += chunk;
     });
     request.on("end", () => {
+      if (options.gate) void options.gate.then(respond);
+      else respond();
+    });
+    function respond() {
       const data = JSON.parse(body) as {
         model: string;
         temperature?: number;
@@ -170,7 +174,7 @@ export async function commandProvider(
         },
       });
       response.end("data: [DONE]\n\n");
-    });
+    }
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);

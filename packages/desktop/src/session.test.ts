@@ -251,12 +251,10 @@ it.each([
       await desktop.start();
       const id = await desktop.create("", "fake\u0000fake-1", "local", "hybrid", preset);
       const expected = { provider: "fake", model: "fake-1", ...(preset ? { preset } : {}) };
-      const conversation = await service.getConversation(id as ConversationId);
+      const conversation = await service.getConversation(id);
       expect(conversation?.config.instructions).toBe(DEFAULT_CONVERSATION_INSTRUCTIONS);
       expect(conversation?.config.model).toEqual(expected);
-      expect((await store.getConversation(id as ConversationId))?.overrides.model).toEqual(
-        expected,
-      );
+      expect((await store.getConversation(id))?.overrides.model).toEqual(expected);
     } finally {
       desktop.client.closeConnection();
       await host.shutdown();

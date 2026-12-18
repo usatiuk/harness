@@ -1,5 +1,13 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
+export async function setProjectFolder(page: Page, directory: string): Promise<void> {
+  const project = page.getByRole("button", { name: "Project folder", exact: true });
+  await project.click();
+  await page.getByRole("textbox", { name: "Project folder", exact: true }).fill(directory);
+  await page.keyboard.press("Escape");
+  await expect(project).toHaveAttribute("title", directory);
+}
+
 export async function expandWorkGroup(group: Locator): Promise<void> {
   await expect(group).toBeVisible();
   const summary = group.locator('.tool-group[aria-expanded="false"]');

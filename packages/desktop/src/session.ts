@@ -546,7 +546,8 @@ export class DesktopSession {
     toolMode: string,
     preset: string,
     newWorktree = false,
-  ): Promise<string> {
+    onCreated?: (id: ConversationId) => void,
+  ): Promise<ConversationId> {
     const [provider, modelId] = model.split("\u0000");
     if (!provider || !modelId) throw new Error("Select a model");
     if (
@@ -568,6 +569,7 @@ export class DesktopSession {
         ? await this.plugins.createWorktreeConversation(cwd, overrides)
         : await this.client.create({ cwd, overrides }),
     );
+    onCreated?.(conversation.id);
     await this.refreshSidebar();
     return conversation.id;
   }

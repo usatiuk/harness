@@ -1,5 +1,11 @@
 # Harness plan
 
+[Desktop chat drafts](docs/plans/interface/2026-12-18-project-chat-drafts.md)
+use the shared composer at startup and from both new-chat shortcuts. The first
+send creates the conversation. [GPT-6.3 Astra](docs/subsystems/models/README.md)
+joins OpenAI API and Codex. Codex models advertise 872k input capacity with
+272k or 500k default compaction thresholds.
+
 [Core and plugin boundaries](docs/plans/cross-cutting/2026-12-18-core-plugin-boundaries.md)
 tracks how plugins control notice inheritance, service preparation, output
 handling and feedback storage while core manages ordering and lifetime.

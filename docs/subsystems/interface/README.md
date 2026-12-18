@@ -490,9 +490,14 @@ while hidden. Section collapse and project hiding/collapse use the existing
 host/server preference namespace. Hiding affects only the group, leaving its chats
 in Recents. Opening or creating a chat there unhides it without changing collapse.
 Each project heading has a new-conversation (+) shortcut immediately before Hide
-project. It opens the existing creation form with that project's folder, without
-toggling or hiding the group. Selecting another project while the creation form
-is already mounted updates the folder without resetting its other choices.
+project. It opens the regular chat canvas and composer with an empty transcript,
+leaving the group unchanged. The folder picker switches between drafts scoped
+to the host and folder. The new-worktree choice follows that folder until
+creation. The first send creates the conversation and transfers
+the pending input to it before the sidebar refreshes. Creation failures restore
+the folder draft. Delivery failures restore the message in the created chat.
+Top-level New conversation and the empty home route use that same composer,
+starting in the host's last creation folder or its default working directory.
 The two project actions share square hit areas. They and Show more use
 translucent sidebar interaction surfaces; adjacent chat hit areas retain a
 visible gap between selection and hover.
@@ -672,11 +677,9 @@ Inline approvals, activities, usage, send/queue/steer/interrupt, model/preset,
 sandbox controls, provider/default settings, and client-owned drafts/appearance
 complete v1. Unavailable configured models/backends remain explicit choices;
 creation requires an available model and a platform-supported backend.
-Submitting the creation form saves its model, preset, sandbox and tool interface
-as global defaults on the selected host before creating the conversation. The
-existing settings API accepts partial updates, preserving unrelated policies and
-tool permissions. Saving must succeed before creation; reopening the form reads
-the saved defaults, including tool mode, rather than resetting it to Direct.
+The first send uses the selected model, preset, sandbox and tool interface
+as conversation overrides and save them as host defaults before creation. The
+partial settings update preserves unrelated policies and tool permissions.
 
 Desktop model choices use the existing Radix Select and Tooltip primitives:
 provider/model names stay prominent, differing exact IDs are dimmed, and token
@@ -1085,7 +1088,7 @@ the Linux browser fixture checks.
 
 ### Worktree and Docker management
 
-The creation form offers a new-worktree choice for Git folders. The subtle branch
+The composer folder picker offers a new-worktree choice for Git folders. The subtle branch
 control beside the conversation title switches to a new/existing worktree or the
 original checkout; it is disabled during running turns and the server also checks
 background work. Opening the picker rereads Git branch names, including renames
