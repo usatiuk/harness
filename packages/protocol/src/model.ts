@@ -223,6 +223,10 @@ export function modelHistoryItem(canonical: Item): ModelHistoryItem | undefined 
   return visible;
 }
 
+export function modelHistory(history: readonly Item[]): ModelHistoryItem[] {
+  return history.map(modelHistoryItem).filter((item) => item !== undefined);
+}
+
 /** Canonical items can be recorded by reference. Auxiliary projections are recorded by value. */
 export type ContextItem = (
   | { fromLog: true; item: ModelHistoryItem }

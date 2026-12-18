@@ -67,18 +67,15 @@ function setup(config: unknown, invoke = vi.fn(async () => result("YES"))) {
     conversation,
     turnId: "t" as RequestMiddlewareContext["turnId"],
     signal: new AbortController().signal,
-    history: async () => {
-      const items = [
-        item({ type: "message", role: "user", content: text("please run it") }),
-        item({
-          type: "tool_call",
-          callId: "call-1",
-          name: "bash",
-          args: { command: "echo hi" },
-        }),
-      ];
-      return { items, window: items };
-    },
+    history: async () => [
+      item({ type: "message", role: "user", content: text("please run it") }),
+      item({
+        type: "tool_call",
+        callId: "call-1",
+        name: "bash",
+        args: { command: "echo hi" },
+      }),
+    ],
     service: () => undefined,
     emit: (event) => events.push(event),
     models: { invoke },
@@ -110,7 +107,7 @@ describe("auto approval request middleware", () => {
       item({ type: "message", role: "user", content: text("keep this restriction ".repeat(1000)) }),
     ];
     const window = [...nested(0), ...items, ...[1, 2, 3, 4].flatMap(nested)];
-    ctx.history = async () => ({ items, window });
+    ctx.history = async () => window;
     for (const n of [5, 6]) {
       const call = {
         ...approvalRequest.call,
@@ -369,7 +366,6 @@ describe("defaultReviewContext", () => {
     const review = (call: ApprovalRequest["call"]) =>
       defaultReviewContext({
         conversation,
-        items,
         window: items,
         request: { kind: "approval", call },
       });
@@ -415,7 +411,6 @@ describe("defaultReviewContext", () => {
     ];
     const selected = defaultReviewContext({
       conversation,
-      items,
       window: items,
       request: approvalRequest,
     });
@@ -458,7 +453,6 @@ describe("defaultReviewContext", () => {
     ];
     const selected = defaultReviewContext({
       conversation,
-      items,
       window: items,
       request: approvalRequest,
     });

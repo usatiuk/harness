@@ -10,6 +10,7 @@ import {
 import {
   textOf,
   inlineMessage,
+  modelHistory,
   toolCallKey,
   type ModelHistoryItem,
   type ConfigReader,
@@ -47,7 +48,6 @@ export type AutoApprovalConfig = z.infer<typeof autoApprovalConfigSchema>;
 export { isAutoApprovalEvent, type AutoApprovalEvent } from "./events.ts";
 export interface ReviewContextInput {
   conversation: Conversation;
-  items: readonly ModelHistoryItem[];
   window: readonly Item[];
   request: ApprovalRequest;
 }
@@ -139,12 +139,7 @@ function recentNestedCalls(window: readonly Item[], currentKey: string): ModelRe
   return recent.reverse();
 }
 
-export const defaultReviewContext: ReviewContextBuilder = ({
-  conversation,
-  items,
-  window,
-  request,
-}) => {
+export const defaultReviewContext: ReviewContextBuilder = ({ conversation, window, request }) => {
   const selected: ModelRequest["items"] = [];
   const currentKey = toolCallKey({ conversationId: conversation.id, callId: request.call.callId });
   // Middleware can consume fields before approval. Review the original proposal.
@@ -152,7 +147,7 @@ export const defaultReviewContext: ReviewContextBuilder = ({
     (item) => item.type === "tool_call" && toolCallKey(item) === currentKey,
   );
   if (call?.type !== "tool_call") throw new Error("approval target missing from current window");
-  for (const item of items) {
+  for (const item of modelHistory(window)) {
     switch (item.type) {
       case "message":
         if (item.role === "system")
@@ -328,10 +323,9 @@ function autoApprovalMiddleware(
       let decision: ParsedDecision;
       let reviewUsage: ApprovalResponse["reviewUsage"];
       try {
-        const { items, window } = await ctx.history();
+        const window = await ctx.history();
         const reviewItems = buildContext({
           conversation: ctx.conversation,
-          items,
           window,
           request,
         });

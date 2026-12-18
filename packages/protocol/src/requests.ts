@@ -1,7 +1,7 @@
 import type { Conversation } from "./conversation.ts";
 import type { TurnId } from "./ids.ts";
 import type { Item } from "./items.ts";
-import type { ModelHistoryItem, ModelInvoker } from "./model.ts";
+import type { ModelInvoker } from "./model.ts";
 import type { PluginEvent } from "./events.ts";
 
 /** Open request envelope; the request owner validates the payload for its `kind`. */
@@ -30,8 +30,8 @@ export interface RequestMiddlewareContext {
   conversation: Conversation;
   turnId: TurnId;
   signal: AbortSignal;
-  /** Current agent-visible history and its underlying scoped window, including nested calls. */
-  history(): Promise<{ items: readonly ModelHistoryItem[]; window: readonly Item[] }>;
+  /** Canonical records in the current scoped, compacted window, including nested calls. */
+  history(): Promise<readonly Item[]>;
   service(key: string): unknown;
   /** Emit ephemeral progress for this interaction; durable meaning belongs in the request owner. */
   emit(event: PluginEvent): void;

@@ -17,6 +17,7 @@ import {
   formatError,
   findModel,
   textOf,
+  modelHistory,
   modelHistoryItem,
   type QuestionInput,
   type QuestionRequest,
@@ -125,10 +126,6 @@ function scopedWindow(active: Item[]): Item[] {
       return !item.group || item.group.first !== omittedGroup;
     }),
   ];
-}
-
-function modelHistory(active: Item[]) {
-  return active.map(modelHistoryItem).filter((item) => item !== undefined);
 }
 
 function workspaceKey(active: Item[]): string | undefined {
@@ -2195,10 +2192,7 @@ export class Engine {
       conversation,
       turnId,
       signal,
-      history: async () => {
-        const window = await this.#activeWindow(conversation.id);
-        return { items: modelHistory(window), window };
-      },
+      history: () => this.#activeWindow(conversation.id),
       service: (key: string) => this.#service(runtime, key),
       emit: (event: PluginEvent) => {
         if (
