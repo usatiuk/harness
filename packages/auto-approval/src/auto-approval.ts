@@ -151,7 +151,6 @@ export const defaultReviewContext: ReviewContextBuilder = ({
   const selected: ModelRequest["items"] = [];
   const currentKey = toolCallKey({ conversationId: conversation.id, callId: request.call.callId });
   for (const item of items) {
-    if (item.type === "tool_call" && toolCallKey(item) === currentKey) continue;
     switch (item.type) {
       case "message":
         if (item.role === "system")

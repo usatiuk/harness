@@ -159,7 +159,6 @@ describe("auto approval request middleware", () => {
     const reviewerRequest = (invoke.mock.calls as unknown as Array<[ModelRequest]>)[0]?.[0];
     expect(reviewerRequest?.items[0]?.item).toMatchObject({ role: "system" });
     expect(reviewerRequest?.items.at(-1)?.item).toMatchObject({ role: "user" });
-    expect(JSON.stringify(reviewerRequest?.items).match(/echo hi/g)).toHaveLength(1);
     expect(events.filter((event) => isAutoApprovalEvent(event as never))).toMatchObject([
       { type: "auto-approval.reviewing", callId: "call-1" },
     ]);
@@ -350,6 +349,33 @@ describe("inspection input boundary", () => {
 });
 
 describe("defaultReviewContext", () => {
+  it("keeps sibling review history stable and includes full arguments in the proposal", () => {
+    const body = "a".repeat(5000) + "middle of write" + "b".repeat(5000);
+    const write = { callId: "a", name: "write", args: { body } };
+    const read = { callId: "b", name: "read", args: { path: "other.txt" } };
+    const items = [write, read].map((call) => item({ type: "tool_call", ...call }));
+    const review = (call: ApprovalRequest["call"]) =>
+      defaultReviewContext({
+        conversation,
+        items,
+        branch: items,
+        request: { kind: "approval", call },
+      });
+    const a = review(write);
+    const b = review(read);
+    expect(a.slice(0, -1)).toEqual(b.slice(0, -1));
+    const history = a.slice(0, -1).map(({ item }) => {
+      expect(item).toMatchObject({ role: "assistant" });
+      return "content" in item ? textOf(item.content) : "";
+    });
+    expect(history).toHaveLength(2);
+    expect(history[0]).toContain("c/a");
+    expect(history[1]).toContain("c/b");
+    expect(JSON.stringify(b)).not.toContain("middle of write");
+    expect(JSON.stringify(a.at(-1))).toContain(body);
+    expect(JSON.stringify(b.at(-1))).toContain("other.txt");
+  });
+
   it("keeps conversational items and untrusted context, omits reasoning, and bounds tool output", () => {
     const long = `${"h".repeat(800)}${"t".repeat(800)}`;
     const items = [

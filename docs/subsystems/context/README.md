@@ -85,8 +85,12 @@ agent and compactor windows. Outer source and explicitly selected output remain
 ordinary tool pairs; structured payloads and full-output references are not
 automatically sent. Opaque provider payloads are attached to selected items as
 before. Auto-approval uses the same scoped, compacted history selection at
-review time. It omits reasoning, labels guidance as evidence, bounds past
-tool text and sends the current proposal once as a final user message.
+review time. It omits reasoning and labels guidance as evidence. All direct
+calls stay in order, including the one under review. Denied calls show the
+denial reason in place of result text. For arguments, result text and denial
+reasons longer than 1,000 characters, the reviewer keeps the first 700 and
+last 300 characters. The final user message identifies the proposed call and
+supplies its full arguments.
 
 Immediately before the proposal it appends the last five other nested calls
 in call order on the active branch, even across a fold. Each includes bounded
