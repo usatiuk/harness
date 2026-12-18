@@ -11,7 +11,7 @@ import {
   type ModelRequest,
   type RequestMiddlewareContext,
 } from "@harness/protocol";
-import type { ApprovalRequest } from "@harness/approval";
+import type { ApprovalRequest, ApprovalResponse } from "@harness/approval";
 import {
   createAutoApprovalPlugin,
   defaultReviewContext,
@@ -67,6 +67,7 @@ function setup(config: unknown, invoke = vi.fn(async () => result("YES"))) {
     conversation,
     turnId: "t" as RequestMiddlewareContext["turnId"],
     signal: new AbortController().signal,
+    appendData: vi.fn(async () => {}),
     history: async () => [
       item({ type: "message", role: "user", content: text("please run it") }),
       item({
@@ -254,6 +255,20 @@ describe("auto approval request middleware", () => {
 });
 
 describe("inspection input boundary", () => {
+  it("rejects a verdict if the deadline expires while saving the boundary", async () => {
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+    try {
+      const { middleware, ctx } = setup({ enabled: true });
+      ctx.appendData = async () => deadline.abort();
+      const verdict = (await middleware.wrap(approvalRequest, ctx, vi.fn())) as ApprovalResponse;
+      expect(verdict.decision).toBe("deny");
+      expect(verdict.reason).toContain("timed out");
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it("shares one deadline across individually short model calls and reads", async () => {
     vi.useFakeTimers();
     const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {

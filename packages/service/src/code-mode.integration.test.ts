@@ -1359,6 +1359,46 @@ describe("recorded code-mode execution", () => {
     expect(JSON.stringify(fixture.requests[1])).not.toContain("structuredRef");
   });
 
+  it("reuses the previous review boundary across nested calls and advancing history", async () => {
+    const code = 'await tools.call("update", {});';
+    const fixture = await setup(
+      [
+        evalStep(code + code),
+        textStep("YES"),
+        textStep("YES"),
+        toolStep("next", "eval", { code }),
+        textStep("YES"),
+        textStep("done"),
+      ],
+      [catalogTool("update")],
+      "code-only",
+      { approval: { tools: { update: "ask" } }, "auto-approval": { enabled: true } },
+    );
+    const items = await fixture.run();
+    const boundaries = calls(items)
+      .filter((call) => !call.parentCallId)
+      .map((call) => call.id);
+    expect(boundaries).toHaveLength(2);
+    expect(
+      items
+        .filter((item) => item.type === "plugin_data" && item.plugin === "auto-approval")
+        .map((item) => item.type === "plugin_data" && item.data),
+    ).toEqual(boundaries.map((breakpoint) => ({ breakpoint })));
+    expect(fixture.requests.map((request) => request.cacheMode)).toEqual([
+      undefined,
+      "explicit",
+      "explicit",
+      undefined,
+      "explicit",
+      undefined,
+    ]);
+    expect(
+      fixture.requests.map((request) =>
+        request.items.filter((entry) => entry.cacheBreakpoint).map((entry) => entry.item.id),
+      ),
+    ).toEqual([[], [boundaries[0]], [boundaries[0]], [], boundaries, []]);
+  });
+
   it("limits both the reviewer and its nested evidence to the current compacted window", async () => {
     const lookup: Tool = {
       name: "evidence",
@@ -1379,6 +1419,7 @@ describe("recorded code-mode execution", () => {
         ),
         textStep("NO\nRecord update blocked before compaction"),
         textStep("done"),
+        textStep("Task continues; selected result was caught."),
         toolStep("after-fold", "eval", { code: 'return await tools.call("risky", {id:2});' }),
         textStep("NO\nstill unauthorized"),
         textStep("done"),
@@ -1389,21 +1430,16 @@ describe("recorded code-mode execution", () => {
         approval: { outOfWorkspace: "allow", tools: { risky: "ask" } },
         "auto-approval": { enabled: true },
       },
+      { compaction: modelCompaction },
     );
     await fixture.run();
-    const fold = await fixture.store.createTurn(fixture.conversation.id);
-    await fixture.store.appendItem({
-      conversationId: fixture.conversation.id,
-      turnId: fold.id,
-      type: "compaction",
-      content: [{ type: "text", text: "Task continues; selected result was caught." }],
-    });
-    await fixture.store.updateTurn(fold.id, "completed");
+    expect(await fixture.svc.compact(fixture.conversation.id)).toBe("compacted");
     await fixture.run();
-    const mainAfterFold = fixture.requests[3]!;
+    const mainAfterFold = fixture.requests[4]!;
     expect(JSON.stringify(mainAfterFold)).not.toContain("Record update blocked before compaction");
     expect(JSON.stringify(mainAfterFold)).not.toContain("retained lookup fact");
-    const reviewer = JSON.stringify(fixture.requests[4]);
+    const reviewer = JSON.stringify(fixture.requests[5]);
+    expect(fixture.requests[5]!.items.filter((entry) => entry.cacheBreakpoint)).toHaveLength(1);
     expect(reviewer).not.toContain("Record update blocked before compaction");
     expect(reviewer).not.toContain(`${fixture.conversation.id}/outer`);
     expect(reviewer).toContain(`${fixture.conversation.id}/after-fold`);

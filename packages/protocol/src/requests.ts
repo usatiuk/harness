@@ -3,6 +3,7 @@ import type { TurnId } from "./ids.ts";
 import type { Item } from "./items.ts";
 import type { ModelInvoker } from "./model.ts";
 import type { PluginEvent } from "./events.ts";
+import type { JsonValue } from "./rpc.ts";
 
 /** Open request envelope; the request owner validates the payload for its `kind`. */
 export interface InteractionRequest {
@@ -32,6 +33,8 @@ export interface RequestMiddlewareContext {
   signal: AbortSignal;
   /** Canonical records in the current scoped, compacted window, including nested calls. */
   history(): Promise<readonly Item[]>;
+  /** Append a plugin_data record owned by the contributing plugin on this turn. */
+  appendData(data: JsonValue): Promise<void>;
   service(key: string): unknown;
   /** Emit ephemeral progress for this interaction; durable meaning belongs in the request owner. */
   emit(event: PluginEvent): void;

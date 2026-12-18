@@ -1533,6 +1533,7 @@ export class Engine {
       const request: ModelRequest = {
         items: build.items,
         tools: build.tools,
+        ...(build.cacheMode ? { cacheMode: build.cacheMode } : {}),
         modelConfig: conversation.config.model,
         ...(capacity.requestOutputLimit === undefined
           ? {}
@@ -2182,29 +2183,34 @@ export class Engine {
     modelInvocations: Promise<ModelInvocationResult>[],
     options?: RequestOptions,
   ): Promise<unknown> {
-    if (
-      this.#runtimes.get(conversation.id) !== runtime ||
-      this.#rootScopeUnavailable(conversation.id)
-    ) {
+    const active = () =>
+      this.#runtimes.get(conversation.id) === runtime &&
+      runtime.currentTurnId === turnId &&
+      !this.#rootScopeUnavailable(conversation.id);
+    if (!active()) {
       return Promise.reject(new Error("cannot request interaction from an inactive runtime"));
     }
-    const ctx: RequestMiddlewareContext = {
+    const contextFor = (plugin: string): RequestMiddlewareContext => ({
       conversation,
       turnId,
       signal,
       history: () => this.#activeWindow(conversation.id),
+      appendData: async (data) => {
+        signal.throwIfAborted();
+        if (!active()) throw new Error("cannot append data from an inactive runtime");
+        await this.#appendBatch([
+          { type: "plugin_data", plugin, conversationId: conversation.id, turnId, data },
+        ]);
+      },
       service: (key: string) => this.#service(runtime, key),
       emit: (event: PluginEvent) => {
-        if (
-          this.#runtimes.get(conversation.id) === runtime &&
-          !this.#rootScopeUnavailable(conversation.id)
-        ) {
+        if (active()) {
           this.#emitPlugin({ conversationId: conversation.id, ...event });
         }
       },
       models: this.#modelInvoker(conversation, turnId, signal, undefined, modelInvocations),
-    };
-    return runRequestChain(this.host.requestMiddleware, request, ctx, (req) =>
+    });
+    return runRequestChain(this.host.requestMiddleware, request, contextFor, (req) =>
       this.#parkRequest(req, conversation.id, signal, runtime, options),
     );
   }
@@ -2375,11 +2381,10 @@ export class Engine {
       const provider = this.host.providers.get(modelConfig.provider);
       provider.validateConfig(modelConfig);
       const signal = options.signal ? AbortSignal.any([turnSignal, options.signal]) : turnSignal;
-      const request: ModelRequest = {
+      const input = {
         items: draft.items,
-        modelConfig,
         ...(draft.tools ? { tools: draft.tools } : {}),
-
+        ...(draft.cacheMode ? { cacheMode: draft.cacheMode } : {}),
         ...(draft.toolChoice ? { toolChoice: draft.toolChoice } : {}),
         ...(draft.maxOutputTokens !== undefined && provider.supportsMaxOutputTokens !== false
           ? { maxOutputTokens: draft.maxOutputTokens }
@@ -2389,18 +2394,10 @@ export class Engine {
           : {}),
       };
       const build = await this.store.recordContextBuild({
+        ...input,
         conversationId: conversation.id,
         purpose: options.purpose ?? "plugin",
-        tools: request.tools ?? [],
-        items: request.items,
-
-        ...(request.toolChoice ? { toolChoice: request.toolChoice } : {}),
-        ...(request.maxOutputTokens !== undefined
-          ? { maxOutputTokens: request.maxOutputTokens }
-          : {}),
-        ...(request.providerOptions !== undefined
-          ? { providerOptions: request.providerOptions }
-          : {}),
+        tools: input.tools ?? [],
       });
       if (signal.aborted) throw new ModelInvocationFailure("model invocation aborted");
       const outputItems: ModelOutputItem[] = [];
@@ -2436,7 +2433,7 @@ export class Engine {
         invocation = this.#streamModel(
           conversation.id,
           options.purpose ?? "plugin",
-          request,
+          { ...input, modelConfig },
           signal,
           provider,
           modelMiddlewareTools,

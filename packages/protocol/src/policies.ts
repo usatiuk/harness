@@ -1,17 +1,22 @@
 import type { ContentBlock } from "./content.ts";
 import type { ConversationId } from "./ids.ts";
-import type { ContextItem, ModelInvoker, ModelOutputItem, ToolSchema } from "./model.ts";
-import type { JsonValue } from "./rpc.ts";
+import type {
+  ContextItem,
+  ModelInvoker,
+  ModelOutputItem,
+  ModelRequest,
+  ToolSchema,
+} from "./model.ts";
 
-export interface NewContextBuild {
+export interface NewContextBuild extends Pick<
+  ModelRequest,
+  "cacheMode" | "toolChoice" | "maxOutputTokens" | "providerOptions"
+> {
   conversationId: ConversationId;
   /** Stable caller label, e.g. `agent` or `auto-approval`. */
   purpose?: string;
   tools: ToolSchema[];
   items: ContextItem[]; // selected items, in order
-  toolChoice?: "auto" | "none";
-  maxOutputTokens?: number;
-  providerOptions?: JsonValue;
 }
 
 /** Recorded selection: the only source of truth for "what the model saw". */

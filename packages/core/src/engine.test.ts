@@ -774,6 +774,53 @@ describe("Engine — turn cycle", () => {
     ).toEqual([]);
   });
 
+  it("records auxiliary cache hints and keeps request middleware data out of agent input", async () => {
+    const provider = new RecordingProvider([
+      toolStep("check", "echo", { text: "ok" }),
+      textStep("reviewed"),
+      textStep("done"),
+    ]);
+    const draft = {
+      cacheMode: "explicit" as const,
+      items: [{ ...inlineMessage("user", "review"), cacheBreakpoint: true }],
+    };
+    const { store, engine, events } = setup([], {
+      id: "owner",
+      providers: () => [provider],
+      toolMiddleware: () => [approvalMiddleware(() => true)],
+      requestMiddleware: () => [
+        {
+          id: "review",
+          async wrap(_request, ctx) {
+            await ctx.models.invoke(draft, { purpose: "review" });
+            await ctx.appendData({ checkpoint: 1 });
+            return { decision: "allow" };
+          },
+        },
+      ],
+    });
+    const conversation = await store.createConversation(newConversationInput(CONFIG));
+    await engine.deliver(conversation.id, userInput("go"));
+    await engine.whenIdle(conversation.id);
+    expect(turnStatuses(events)).toEqual(["running", "completed"]);
+    const review = (await store.listModelUsage(conversation.id)).find(
+      (row) => row.purpose === "review",
+    )!;
+    expect(provider.requests[1]).toMatchObject(draft);
+    expect(await store.getContextBuild(review.contextBuildId!)).toMatchObject(draft);
+    const history = await store.listActiveItems(conversation.id);
+    expect(history.filter((item) => item.type === "plugin_data")).toMatchObject([
+      {
+        plugin: "owner",
+        conversationId: conversation.id,
+        turnId: review.turnId,
+        data: { checkpoint: 1 },
+      },
+    ]);
+    expect(provider.requests[2]!.items.map(({ item }) => item.type)).not.toContain("plugin_data");
+    expect(provider.requests[2]!.cacheMode).toBeUndefined();
+  });
+
   it("scopes request history to the active window after compaction and rewind", async () => {
     const snapshots: (readonly Item[])[] = [];
     const { store, engine } = setup(
@@ -1126,6 +1173,7 @@ describe("Engine — turn cycle", () => {
     oldContext.deliver([{ type: "text", text: "stale completion" }]);
     oldContext.emit({ type: "audit.stale" });
     oldRequestContext.emit({ type: "audit.stale-request" });
+    await expect(oldRequestContext.appendData({ stale: true })).rejects.toThrow();
     await expect(oldContext.request({ kind: "audit.stale-request" })).rejects.toThrow(
       "inactive runtime",
     );

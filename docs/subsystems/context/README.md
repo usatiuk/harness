@@ -103,6 +103,13 @@ out of the ordinary history prefix. Older denials age out with their calls.
 Rewind drops abandoned calls. Guest result bodies and structured blobs stay
 out of this appendix.
 
+The reviewer marks the last shared message before the appendix and the previous
+review's boundary if still visible. After the first successful model invocation
+it records a changed boundary as an item ID in its own hidden plugin data.
+This survives restart without storing a second history. Concurrent reviews may
+record the same boundary. A record identifies a requested cache write and
+provides no guarantee that the provider retained the prefix.
+
 ## Global and hierarchical project instructions
 
 The agents plugin reads the server home's AGENTS.md and the workspace's ancestor chain on a new window and before later turns. Each addition or edit appends a labeled context item and a model-hidden plugin data item containing the source path and content digest. Deletions append a removal notice. The plugin folds its own records from the active branch to determine what has already been supplied.

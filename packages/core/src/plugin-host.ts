@@ -9,12 +9,12 @@ import type {
   Tool,
   ToolContributionContext,
   ToolMiddleware,
-  RequestMiddleware,
   ToolContractResolver,
   ToolContractContext,
 } from "@harness/protocol";
 import { ProviderRegistry, ToolSet } from "./registry.ts";
 import { noCompaction, truncateMiddleware } from "./policies.ts";
+import type { RegisteredRequestMiddleware } from "./compose.ts";
 
 /** The single composed instance of each policy slot. */
 export interface ResolvedPolicies {
@@ -47,7 +47,7 @@ export class PluginHost {
   /** Outer→inner (registration order); absence = direct provider stream. */
   readonly modelMiddleware: readonly ModelMiddleware[];
   /** Outer→inner (registration order); the correlated host/UI request is terminal. */
-  readonly requestMiddleware: readonly RequestMiddleware[];
+  readonly requestMiddleware: readonly RegisteredRequestMiddleware[];
   readonly #contractResolvers: readonly ToolContractResolver[];
 
   constructor(readonly plugins: readonly Plugin[]) {
@@ -59,7 +59,7 @@ export class PluginHost {
     const toolMiddleware: ToolMiddleware[] = [];
     let hasOutputPolicy = false;
     const modelMiddleware: ModelMiddleware[] = [];
-    const requestMiddleware: RequestMiddleware[] = [];
+    const requestMiddleware: RegisteredRequestMiddleware[] = [];
     const contractResolvers: ToolContractResolver[] = [];
     const registered = new Set<string>();
 
@@ -74,7 +74,8 @@ export class PluginHost {
       contractResolvers.push(...(plugin.toolContracts?.() ?? []));
       toolMiddleware.push(...contributedToolMiddleware);
       modelMiddleware.push(...(plugin.modelMiddleware?.() ?? []));
-      requestMiddleware.push(...(plugin.requestMiddleware?.() ?? []));
+      for (const middleware of plugin.requestMiddleware?.() ?? [])
+        requestMiddleware.push({ plugin: plugin.id, middleware });
       observers.push(...(plugin.observers?.() ?? []));
 
       for (const service of plugin.services?.() ?? []) {

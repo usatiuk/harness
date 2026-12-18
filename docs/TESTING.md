@@ -348,6 +348,10 @@ cases after the repeated-same-project shortcut regression/correction.
 
 ## Auto-approval inspection
 
+The code-mode integration suite checks review cache boundaries during nested
+calls, advancing history and compaction. Provider request tests check the wire
+fields separately. Cache hits and billing require live provider measurements.
+
 The [auto-approval delivery](plans/execution/2026-10-11-auto-approval-revamp.md)
 uses the normal workspace `ReadFileTool`; execution and sandbox packages are
 unchanged. `npm run check -- --maxWorkers=2` passes on Linux/Node 24.21.0:

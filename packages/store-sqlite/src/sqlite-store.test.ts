@@ -106,7 +106,8 @@ describe("SqliteStore (durable-only)", () => {
     const build = await before.recordContextBuild({
       conversationId: conversation.id,
       tools: [],
-      items: [{ fromLog: true, item: selection }],
+      cacheMode: "explicit",
+      items: [{ fromLog: true, item: selection, cacheBreakpoint: true }],
     });
     before.close();
     const reopened = new SqliteStore(path);

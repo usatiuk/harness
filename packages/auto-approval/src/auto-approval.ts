@@ -25,6 +25,8 @@ import {
   type RequestMiddleware,
 } from "@harness/protocol";
 
+const pluginId = "auto-approval";
+const cacheRecord = z.object({ breakpoint: z.string() });
 const readTool = new ReadFileTool();
 if (readTool.input.kind !== "function") throw new Error("read_file must be a function tool");
 const readInput = readTool.input.schema;
@@ -186,6 +188,8 @@ export const defaultReviewContext: ReviewContextBuilder = ({ conversation, windo
     }
   }
 
+  const end = selected.at(-1);
+  if (end) end.cacheBreakpoint = true;
   selected.push(...recentNestedCalls(window, currentKey));
   if (call.parentCallId) selected.push(callMessage(call));
   selected.push(
@@ -210,6 +214,29 @@ export const defaultReviewContext: ReviewContextBuilder = ({ conversation, windo
   );
   return selected;
 };
+
+// Replay the previous endpoint even if a whole batch arrived between reviews.
+function replayBreakpoint(
+  current: ItemId | undefined,
+  items: ModelRequest["items"],
+  window: readonly Item[],
+  conversation: Conversation,
+) {
+  if (!current) return;
+  const record = window.findLast(
+    (item) =>
+      item.type === "plugin_data" &&
+      item.plugin === pluginId &&
+      item.conversationId === conversation.id,
+  );
+  if (record?.type === "plugin_data") {
+    const { breakpoint } = cacheRecord.parse(record.data);
+    if (breakpoint === current) return;
+    const previous = items.findLast((entry) => entry.item.id === breakpoint);
+    if (previous) previous.cacheBreakpoint = true;
+  }
+  return current;
+}
 
 const REVIEW_INSTRUCTIONS: ContentBlock[] = [
   {
@@ -296,11 +323,11 @@ function autoApprovalMiddleware(
   buildContext: ReviewContextBuilder,
 ): RequestMiddleware {
   return {
-    id: "auto-approval",
+    id: pluginId,
     async wrap(request, ctx, next) {
       if (!isApprovalRequest(request) || request.allowAutoApproval === false) return next(request);
       const config = autoApprovalConfigSchema.parse(
-        await reader.get("auto-approval", ctx.conversation.id),
+        await reader.get(pluginId, ctx.conversation.id),
       );
       if (!config.enabled) return next(request);
 
@@ -329,6 +356,13 @@ function autoApprovalMiddleware(
           window,
           request,
         });
+        const boundary = reviewItems.findLast((entry) => entry.cacheBreakpoint);
+        const newBreakpoint = replayBreakpoint(
+          boundary?.item.id,
+          reviewItems,
+          window,
+          ctx.conversation,
+        );
         const source = window.at(-1);
         if (!source) throw new Error("approval review has no source item");
         const tools = ctx.service("execution")
@@ -346,6 +380,7 @@ function autoApprovalMiddleware(
           const result = await ctx.models.invoke(
             {
               items: [inlineMessage("system", REVIEW_INSTRUCTIONS), ...reviewItems],
+              ...(boundary ? { cacheMode: "explicit" } : {}),
               modelConfig: model,
               tools,
               toolChoice: tools.length ? "auto" : "none",
@@ -362,6 +397,10 @@ function autoApprovalMiddleware(
               cachedReadTokens: result.cacheReadReported ? result.usage.cachedReadTokens : null,
             };
           signal.throwIfAborted();
+          if (round === 0 && newBreakpoint) {
+            await ctx.appendData({ breakpoint: newBreakpoint });
+            signal.throwIfAborted();
+          }
           const calls = result.outputItems.filter((output) => output.type === "tool_call");
           if (!calls.length) {
             decision = parseDecision(result.content);
@@ -445,11 +484,11 @@ export function createAutoApprovalPlugin(
   options: { buildContext?: ReviewContextBuilder } = {},
 ): PluginDefinition {
   return {
-    id: "auto-approval",
+    id: pluginId,
     configSchema: autoApprovalConfigSchema,
     create(reader) {
       return {
-        id: "auto-approval",
+        id: pluginId,
         requestMiddleware: () => [
           autoApprovalMiddleware(reader, options.buildContext ?? defaultReviewContext),
         ],

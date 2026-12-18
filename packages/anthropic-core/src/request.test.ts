@@ -29,6 +29,60 @@ const baseRequest = (items: ModelRequest["items"]): ModelRequest => ({
 });
 
 describe("buildMessages", () => {
+  it("counts automatic caching and marks a trailing image ahead of empty text", () => {
+    const request = baseRequest([
+      { ...inlineMessage("user", "old"), cacheBreakpoint: true },
+      {
+        item: item({
+          type: "message",
+          role: "assistant",
+          content: [{ type: "text", text: "call" }],
+        }),
+        cacheBreakpoint: true,
+      },
+      {
+        ...inlineMessage("user", [
+          { type: "image", mediaType: "image/png", data: "iVBORw0KGgo=" },
+          { type: "text", text: "" },
+        ]),
+        cacheBreakpoint: true,
+      },
+      inlineMessage("user", "proposal"),
+    ]);
+    const marker = { type: "ephemeral" };
+    const params = buildMessages({ ...request, cacheMode: "implicit" }, CONFIG, PROVIDER);
+    expect(params).toMatchObject({ cache_control: marker });
+    expect(params.messages[0]!.content).toEqual([{ type: "text", text: "old" }]);
+    expect(params.messages[1]!.content).toMatchObject([{ type: "text", cache_control: marker }]);
+    expect(params.messages[2]!.content).toMatchObject([
+      { type: "image", cache_control: marker },
+      { text: "" },
+      { text: "proposal" },
+    ]);
+    expect(JSON.stringify(params).match(/"cache_control"/g)).toHaveLength(4);
+    expect(
+      buildMessages(request, { ...CONFIG, extraBody: { cache_control: marker } }, PROVIDER),
+    ).toEqual(params);
+  });
+
+  it("keeps the system marker and latest three shared blocks inside merged messages", () => {
+    const request = baseRequest([
+      ...["a", "b", "c", "d"].map((text) => ({
+        ...inlineMessage("user", text),
+        cacheBreakpoint: true,
+      })),
+      inlineMessage("user", "proposal"),
+    ]);
+    const params = buildMessages({ ...request, cacheMode: "explicit" }, CONFIG, PROVIDER);
+    const marker = { type: "ephemeral" };
+    expect(params.system).toMatchObject([{ cache_control: marker }]);
+    expect(params.messages[0]!.content).toEqual([
+      { type: "text", text: "a" },
+      ...["b", "c", "d"].map((text) => ({ type: "text", text, cache_control: marker })),
+      { type: "text", text: "proposal" },
+    ]);
+  });
+
   it("declares provider-owned search and forwards toolChoice independently", () => {
     const request = { ...baseRequest([]), providerOptions: { webSearch: true } };
     const tool = { type: "web_search_20250305", name: "web_search" };

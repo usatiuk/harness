@@ -6,7 +6,8 @@ import type {
 } from "@harness/protocol";
 import { runRequestChain } from "./compose.ts";
 
-const ctx = {} as RequestMiddlewareContext;
+const ctx = () => ({}) as RequestMiddlewareContext;
+const registered = (middleware: RequestMiddleware) => ({ plugin: "example", middleware });
 const request: InteractionRequest = { kind: "test", value: 1 };
 
 describe("runRequestChain", () => {
@@ -24,7 +25,7 @@ describe("runRequestChain", () => {
     const terminal = vi.fn(async () => "ui");
 
     await expect(
-      runRequestChain([middleware("a"), middleware("b")], request, ctx, terminal),
+      runRequestChain([middleware("a"), middleware("b")].map(registered), request, ctx, terminal),
     ).resolves.toBe("a(b(ui))");
     expect(order).toEqual(["a:in", "b:in", "b:out", "a:out"]);
     expect(terminal).toHaveBeenCalledWith(request);
@@ -36,7 +37,9 @@ describe("runRequestChain", () => {
       id: "answer",
       wrap: async () => ({ answer: true }),
     };
-    await expect(runRequestChain([middleware], request, ctx, terminal)).resolves.toEqual({
+    await expect(
+      runRequestChain([registered(middleware)], request, ctx, terminal),
+    ).resolves.toEqual({
       answer: true,
     });
     expect(terminal).not.toHaveBeenCalled();
@@ -50,8 +53,8 @@ describe("runRequestChain", () => {
         return next(req);
       },
     };
-    await expect(runRequestChain([middleware], request, ctx, async () => "ui")).rejects.toThrow(
-      /called next twice/,
-    );
+    await expect(
+      runRequestChain([registered(middleware)], request, ctx, async () => "ui"),
+    ).rejects.toThrow(/called next twice/);
   });
 });

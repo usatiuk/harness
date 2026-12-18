@@ -9,7 +9,8 @@ covers current history on reattachment, per-block copy and local math rendering.
 Desktop cache diagnostics show the first auto-review request on each completed
 tool and keep low-reuse warnings in the agent's work history. Auto-approval
 shares the agent's history selection and appends recent nested calls before
-the proposal. Explicit GPT cache controls remain research only.
+the proposal. It [marks the current and previous shared history ends](docs/subsystems/context/README.md)
+for cache reuse on supported transports.
 
 [Tool and desktop friction](docs/plans/cross-cutting/2026-12-06-tool-and-desktop-friction.md)
 covers eval preview and bridge limits, advisory MCP result schemas, nested activity

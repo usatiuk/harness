@@ -38,25 +38,33 @@ export function runModelChain(
   return build(0)(request);
 }
 
+export interface RegisteredRequestMiddleware {
+  plugin: string;
+  middleware: RequestMiddleware;
+}
+
 /** Folds request middleware around the terminal host/UI handler, enforcing at-most-once `next`. */
 export function runRequestChain(
-  mws: readonly RequestMiddleware[],
+  mws: readonly RegisteredRequestMiddleware[],
   request: Parameters<RequestHandler>[0],
-  ctx: RequestMiddlewareContext,
+  contextFor: (plugin: string) => RequestMiddlewareContext,
   terminal: RequestHandler,
 ): Promise<unknown> {
   const build = (i: number): RequestHandler => {
     if (i === mws.length) return terminal;
+    const { plugin, middleware } = mws[i]!;
     return (req) => {
       let called = false;
       const next: RequestHandler = (inner) => {
         if (called) {
-          return Promise.reject(new Error(`request middleware '${mws[i]!.id}' called next twice`));
+          return Promise.reject(
+            new Error(`request middleware '${middleware.id}' called next twice`),
+          );
         }
         called = true;
         return build(i + 1)(inner);
       };
-      return mws[i]!.wrap(req, ctx, next);
+      return middleware.wrap(req, contextFor(plugin), next);
     };
   };
   return build(0)(request);

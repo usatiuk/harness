@@ -144,6 +144,9 @@ host interactions such as approval and may short-circuit before the UI transport
 Request middleware reads the canonical records in the current scoped, compacted
 window through `history()`. Consumers use the same `modelHistory()` projection
 as the agent for model-visible items. Reading history does not replay context hooks.
+Request middleware can persist state with `appendData(data)`. The host supplies
+the registering plugin ID, conversation and turn. These records are visible to
+history clients and excluded from model input. Compaction starts a fresh window.
 
 Generic request options may specify a positive finite `timeoutMs`, bounded by
 Node's timer range. The pending-request owner starts the timer after request
