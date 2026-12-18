@@ -81,6 +81,104 @@ measure identical leading messages, not cached tokens. Reordering evidence
 would need explicit parent attribution and tests for later restrictions
 and prior denials. Changing the proposal alone cannot repair early eviction.
 
+#### Subscription tests after history unification
+
+These experiments used the earlier nested-call appendix. The current
+[reviewer](../../subsystems/context/README.md) interleaves review exchanges
+with conversation history. The rates below describe the tested layouts only.
+
+The five-model comparison used Harness's reviewer projection and Codex
+Responses serializer with a generated 30k-token catalog, synthetic policy,
+low effort and no tools. Each layout had its own session and a stable key
+within that session. Percentages pool cached reads over input tokens on
+requests two and three. The first request in each series was cold.
+
+| Model             | Identical | Replace proposal | Append proposals | Append proposals and verdicts |
+| ----------------- | --------: | ---------------: | ---------------: | ----------------------------: |
+| GPT-6 Luna        |    99.99% |           99.36% |           99.76% |                        99.74% |
+| GPT-6.1 Sol       |    99.99% |           99.34% |           99.77% |                        99.73% |
+| GPT-6.2 Sol       |    99.99% |           99.79% |           99.75% |                        99.73% |
+| GPT-6.1 Terra     |    99.99% |           99.34% |           99.75% |                        99.73% |
+| codex-auto-review |    99.99% |           99.34% |           99.76% |                        99.72% |
+
+All five rejected a standalone explicit breakpoint on the stable
+`input_text` block with HTTP 400. All 60 completed requests answered the
+synthetic rule correctly and reported zero cache writes, even on cold starts.
+This tests proposal replacement with a fixed history. It cannot establish
+reliability for growing conversations, rotating nested evidence or real
+approval decisions.
+
+#### Growing history
+
+Four synthetic reviews per series appended each call and its outcome, a
+neighbor lookup and result, and new assistant text. Nested runs used a fresh
+eval parent and a nested lookup before each reviewed child. The fifth-call
+limit first evicted evidence on review four. Each series had a distinct
+initial policy nonce and cache key. All first requests were cold. Rates below
+pool reads over input on reviews two through four.
+
+| Codex subscription | Direct | Nested |
+| ------------------ | -----: | -----: |
+| GPT-6 Luna         | 97.85% |     0% |
+| GPT-6.1 Sol        | 97.89% |     0% |
+| GPT-6.2 Sol        | 65.79% | 95.10% |
+| GPT-6.1 Terra      | 97.89% |     0% |
+| codex-auto-review  | 97.95% |     0% |
+
+The four zero-read series missed before eviction despite matching leading
+messages. Subscription write counts remained zero. These observations do
+not isolate which layout difference or backend behavior caused misses.
+
+On the public Responses API, GPT-6 Luna and GPT-6.2 Sol both returned zero
+reads and roughly 30–32k writes per request with implicit caching for direct,
+nested and nested evidence combined into the proposal. Explicit-only mode
+marked the initial catalog and each completed neighbor result, retaining up
+to four markers. Nested reuse reached 96.70% and 96.65% respectively, with
+433–438 new writes per follow-up. Three series were repeated after terminal
+output wrapping disrupted collection. These are short synthetic runs with
+no live tool execution. Codex subscription support cannot be inferred from
+the public endpoint.
+
+#### Luna assistant message count and length
+
+Each endpoint received 13 isolated three-review series with implicit caching.
+Each follow-up replaced the prior synthetic appendix and proposal with the
+completed call, result and a neighbor lookup pair before the new appendix
+and proposal. The appendix repeated the same word 15, 150 or 600 times
+total, split across 1, 2, 3 or 5 assistant messages. Serialized text was
+checked after concatenation. Message delimiters still add token overhead.
+
+On Codex, no appendix yielded 98.03% reuse. At 15 words the four counts
+yielded 97.96%, 97.91%, 97.91% and 97.80% respectively. At 150 and 600
+words every follow-up missed. On the public API all 26 follow-ups missed,
+including the control. It reported 1,201,113 writes across 1,201,230 input
+tokens. All 78 verdicts matched the synthetic rule. The observed difference
+tracks suffix length on Codex. The experiment does not establish a fixed
+threshold, nor distinguish total suffix length from the length of the
+changed tail. No provider settings were changed.
+
+#### OpenRouter Messages and Responses
+
+48 synthetic requests repeated the growing nested scenario, with three
+reviews per isolated series. One marker was placed after the fixed catalog
+or moved to the most recent completed neighbor result. Read rates pool the
+two follow-ups. Messages counts fresh input, reads and writes separately.
+Responses includes cached tokens in total input.
+
+| Model and endpoint          | Unmarked |  Fixed | Moving |
+| --------------------------- | -------: | -----: | -----: |
+| Haiku 5.5 Messages          |    0.00% | 96.48% | 97.25% |
+| Haiku 5.5 Responses         |    0.00% | 96.69% | 97.31% |
+| Gemini 4 Hydrogen Messages  |   93.57% | 93.58% | 94.48% |
+| Gemini 4 Hydrogen Responses |   93.58% | 93.58% | 93.55% |
+
+Messages used block-level `cache_control`. Responses used block-level
+`prompt_cache_breakpoint` without OpenAI-only request options. Putting
+`cache_control` on Responses input blocks instead yielded zero Haiku reads
+and writes with either placement. Hydrogen reported no writes in any series,
+so implicit reuse could explain the hits. All verdicts matched the synthetic
+rule. Total reported cost was $0.7321.
+
 ## Milestones
 
 ### Shared reviewer history
