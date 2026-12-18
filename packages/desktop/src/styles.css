@@ -841,6 +841,9 @@ main {
   border-inline-start: 1px solid var(--line);
 }
 .work-items .disclosure > .collapse-grid > .scroll-area > .collapse-body {
+  /* Fractional offsets can make Edge consume wheel input at the bottom instead of
+     scrolling the transcript. Paint containment resets the inherited subpixel offset. */
+  contain: paint;
   max-height: 40vh;
   overflow: auto;
   scrollbar-gutter: stable;

@@ -273,7 +273,9 @@ keep long reasoning bounded, and retain the latest group's peek after terminal
 turn updates. Earlier groups collapse completely. Browser checks cover the last
 five visible entries, retention of an opened item as the preview rolls,
 automatic collapse on completion and supersession, and opening multiple groups
-and rows together. Only expanded item bodies scroll at the 40vh cap. Transcript
+and rows together. Only expanded item bodies scroll at the 40vh cap. A wheel
+test at a fractional 288.8px cap checks that scrolling continues in the
+transcript when the item reaches its bottom. Transcript
 timing coverage verifies terminal updates with an unchanged cell array.
 
 Creation defaults are checked through the production browser form and real

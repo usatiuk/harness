@@ -4047,6 +4047,29 @@ test("compact reasoning peeks wrap under the label and keep the streamed end vis
   await page.screenshot({ path: test.info().outputPath("quiet-live-preview.png") });
 });
 
+test("wheeling past an open Working item scrolls the transcript", async ({ page }) => {
+  // At this height the 40vh item spans 288.8px, exposing fractional scroll bounds in Edge.
+  await page.setViewportSize({ width: 1280, height: 722 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(url + "?composer");
+  await expect(page.getByRole("link", { name: "Settings", exact: true })).toBeVisible();
+  await page.evaluate(() => window.composerFixture.showLivePreview(true, true));
+  const transcript = page.locator(".conversation-scroll");
+  await transcript.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await page.locator(".reasoning summary").click();
+  const body = page.locator(".reasoning .collapse-body");
+  await expect(body).toHaveAttribute("data-scroll-below");
+  await body.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await expect(body).not.toHaveAttribute("data-scroll-below");
+  await transcript.evaluate((el) => (el.scrollTop = el.scrollHeight - el.clientHeight - 100));
+  await body.hover();
+  const remaining = () =>
+    transcript.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+  await expect.poll(remaining).toBeGreaterThan(90);
+  await page.mouse.wheel(0, 80);
+  await expect.poll(remaining).toBeLessThan(50);
+});
+
 test("Working groups expand independently and scroll only their item bodies", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 1100 });
   await page.emulateMedia({ reducedMotion: "reduce" });
