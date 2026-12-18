@@ -3,6 +3,7 @@ mod cache;
 mod development;
 mod home;
 mod manifest;
+mod old_cache;
 mod payload;
 mod preparation;
 
@@ -12,6 +13,7 @@ pub use home::{canonical_home, default_home, protect_directory};
 pub use manifest::{
     ArchiveFormat, Artifact, BuildIdentity, NodePin, ReleaseManifest, ReleaseTarget, host_target,
 };
+pub use old_cache::old_cache_bytes;
 pub use preparation::{PreparedCli, PreparedServer};
 
 use anyhow::{Context, Result, bail};

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desktop-cache"
+description = "Enables the desktop_cache command without any pre-configured scope."
+commands.allow = ["desktop_cache"]
+
+[[permission]]
+identifier = "deny-desktop-cache"
+description = "Denies the desktop_cache command without any pre-configured scope."
+commands.deny = ["desktop_cache"]

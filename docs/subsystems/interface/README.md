@@ -249,6 +249,14 @@ the connection error, alongside its log path. Reconnect rejects with the same
 diagnostic shown by the host view, preserving it through pending RPC disposal.
 The release simplification and platform qualification remain in progress under
 the [delivery plan](../../plans/cross-cutting/2026-10-10-release-installation-updates.md).
+Settings → Application → Release cache reports the combined logical size of
+superseded local server, CLI and Node downloads for this platform. Delete all
+confirms a restart, shuts down normally and releases the desktop cache lease.
+Bootstrap recalculates the candidates under exclusive ownership. A running CLI,
+another desktop or a persistent server can block deletion. Current and newer
+versions, the selected server, newest cached CLI, development builds and their
+required runtimes stay installed. Remote hosts are unaffected.
+
 Settings → Application offers an explicit desktop update check and install/restart
 action through the official Tauri updater. The native command verifies the offered
 version again before installation; release configuration requires a signed version.

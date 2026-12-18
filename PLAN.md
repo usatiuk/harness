@@ -1,5 +1,8 @@
 # Harness plan
 
+[Runtime refresh and cleanup](docs/plans/cross-cutting/2026-12-18-runtime-refresh-and-cleanup.md)
+tracks the Node 26 LTS refresh and desktop cleanup of old local releases and runtimes.
+
 [Desktop chat drafts](docs/plans/interface/2026-12-18-project-chat-drafts.md)
 use the shared composer at startup and from both new-chat shortcuts. The first
 send creates the conversation. [GPT-6.3 Astra](docs/subsystems/models/README.md)

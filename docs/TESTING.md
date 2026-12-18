@@ -1,5 +1,12 @@
 # Testing
 
+Bootstrap tests use temporary homes to check old-release byte counts, retained
+runtime dependencies, exclusive cleanup and repeat runs. Desktop browser tests
+mock the native command for preview, cancellation, confirmation and errors.
+To test the full restart, use an isolated installed home with two releases,
+confirm cleanup, then check the current app reconnects and reports no old
+downloads. A separate cache lease should prevent deletion.
+
 The desktop browser suite checks the compaction ring against engine-supplied
 estimates distinct from measured input and catalog limits, in both themes.
 Transcript table coverage exercises short labels beside prose, explicit Markdown
@@ -113,9 +120,9 @@ diagnostics are recorded in the
 [delivery plan](plans/execution/2026-11-01-consistent-tool-paths.md).
 Prettier excludes generated `.harness` runtime outputs, as it does `.harness-dev`.
 When invoked from a managed Harness server, run source tests without inherited
-`HARNESS_SERVER_SELECTION` / `HARNESS_PREPARED_SERVER` launch identity. The final
-Windows suite passes with `--maxWorkers=2`; default-parallelism lifecycle/Git
-timeouts remain a separate qualification limit, not a product fix.
+`HARNESS_SERVER_SELECTION` / `HARNESS_PREPARED_SERVER` launch identity.
+Vitest caps Windows runs at three workers because competing server startups
+and Git processes can exhaust the existing integration test deadlines.
 
 ## Desktop right sidebar
 

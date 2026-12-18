@@ -1,6 +1,23 @@
+use crate::cache::metadata_file;
 use crate::{Cache, InstalledArtifact, ReleaseManifest, VerifiedRelease, host_target};
 use anyhow::{Context, Result, bail};
-use std::io::Read;
+
+pub(crate) fn selected_server_directory(home: &std::path::Path) -> Result<Option<String>> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Selection {
+        format_version: u32,
+        directory: String,
+    }
+    let Some(bytes) = metadata_file(&home.join("server/current.json"), 4096)? else {
+        return Ok(None);
+    };
+    let selected: Selection = serde_json::from_slice(&bytes)?;
+    if selected.format_version != 1 {
+        bail!("Unsupported server selection; upgrade Harness");
+    }
+    Ok(Some(selected.directory))
+}
 
 pub struct PreparedCli {
     pub node: InstalledArtifact,
@@ -99,24 +116,11 @@ impl Cache {
         self.prepare_server_release(version, &format!("{base_url}/v{version}/release.json"), key)
     }
     pub fn selected_server_version(&self) -> Result<Option<String>> {
-        #[derive(serde::Deserialize)]
-        #[serde(rename_all = "camelCase", deny_unknown_fields)]
-        struct Selection {
-            format_version: u32,
-            directory: String,
-        }
-        let bytes = match std::fs::read(self.home.join("server/current.json")) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error.into()),
+        let Some(selected) = selected_server_directory(&self.home)? else {
+            return Ok(None);
         };
-        let selected: Selection = serde_json::from_slice(&bytes)?;
-        if selected.format_version != 1 {
-            bail!("Unsupported server selection; upgrade Harness");
-        }
         let suffix = format!("-{}", host_target()?);
         let version = selected
-            .directory
             .strip_suffix(&suffix)
             .context("Selected server is a source build; use its development checkout")?;
         crate::manifest::version(version)?;
@@ -182,18 +186,12 @@ impl Cache {
 }
 
 fn read_cached_release(directory: &std::path::Path, key: &str) -> Result<VerifiedRelease> {
-    fn read(path: &std::path::Path, limit: u64) -> Result<Vec<u8>> {
-        let mut bytes = Vec::new();
-        std::fs::File::open(path)?
-            .take(limit + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > limit {
-            bail!("Cached metadata exceeds its limit");
-        }
-        Ok(bytes)
-    }
-    let bytes = read(&directory.join("release.json"), 1024 * 1024)?;
-    let signature = String::from_utf8(read(&directory.join("release.json.minisig"), 16 * 1024)?)?;
+    let bytes = metadata_file(&directory.join("release.json"), 1024 * 1024)?
+        .context("Missing cached release metadata")?;
+    let signature = String::from_utf8(
+        metadata_file(&directory.join("release.json.minisig"), 16 * 1024)?
+            .context("Missing cached release signature")?,
+    )?;
     let manifest = crate::verify_release(&bytes, &signature, key)?;
     Ok(VerifiedRelease {
         bytes,

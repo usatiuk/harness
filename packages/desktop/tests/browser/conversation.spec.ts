@@ -480,6 +480,51 @@ test("desktop updates capture the offered version and expose installation errors
   await expect(page.getByRole("button", { name: "Install 0.2.0 and restart" })).toBeVisible();
 });
 
+test("desktop cache previews one total and requires confirmation before restart", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    let bytes = 250_000_000;
+    let first = true;
+    Object.assign(window, {
+      isTauri: true,
+      __TAURI_INTERNALS__: {
+        invoke: async (command: string, { apply }: { apply: boolean }) => {
+          if (command !== "desktop_cache") throw new Error("Unexpected command");
+          if (first) {
+            first = false;
+            throw new Error("Cache is in use");
+          }
+          if (apply === false) return bytes;
+          if (apply !== true) throw new Error("Missing cache action");
+          bytes = 0;
+          return 250_000_000;
+        },
+      },
+    });
+  });
+  await page.goto(url + "?updates");
+  const check = page.getByRole("button", { name: "Check cache size" });
+  const remove = page.getByRole("button", { name: "Delete all and restart…" });
+  const status = page.getByRole("status");
+  await expect(remove).toHaveCount(0);
+  await check.click();
+  await expect(status).toContainText("Cache is in use");
+  await check.click();
+  await expect(status).toContainText("250 MB");
+  await remove.click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText(/restart.*shut down/i);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(status).toContainText("250 MB");
+  await remove.click();
+  await dialog.getByRole("button", { name: "Delete all and restart" }).click();
+  await expect(status).toContainText("Restarting Harness");
+  await check.click();
+  await expect(status).toContainText("No old releases");
+  await expect(remove).toHaveCount(0);
+});
+
 test("a new tall stream follows from an initially empty conversation", async ({ page }) => {
   await page.goto(url + "?empty");
   await expect.poll(() => page.evaluate(() => window.canvasFixture.ready)).toBe(true);

@@ -92,50 +92,80 @@ pub fn prune_cache(home: &Path, apply: bool) -> Result<Vec<PathBuf>> {
     let home = canonical_home(home)?;
     let _usage = FileUse::try_exclusive(&home, "cache-use")?
         .context("Cache is in use; stop installed desktop, CLI and server processes first")?;
-    let canonical_home = home.canonicalize()?;
     let mut directories = Vec::new();
     for relative in ["runtime/node", "server", "cli", "staging"] {
-        let root = home.join(relative);
-        let entries = match std::fs::read_dir(&root) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error).context("Cannot inspect download cache"),
-        };
-        if root.symlink_metadata()?.file_type().is_symlink()
-            || root
-                .parent()
-                .context("Cache has no parent")?
-                .symlink_metadata()?
-                .file_type()
-                .is_symlink()
-            || !root.canonicalize()?.starts_with(&canonical_home)
-        {
-            bail!("Cache directory escapes Harness home: {}", root.display());
-        }
-        let canonical_root = root.canonicalize()?;
-        for entry in entries {
-            let entry = entry?;
-            if entry.file_type()?.is_symlink() {
-                bail!(
-                    "Unexpected link in download cache: {}",
-                    entry.path().display()
-                );
-            }
-            // Selection and server identity are files, not disposable payloads.
-            if entry.file_type()?.is_dir() {
-                let path = entry.path();
-                if !path.canonicalize()?.starts_with(&canonical_root) {
-                    bail!("Cache entry escapes its directory: {}", path.display());
-                }
-                directories.push(path);
-            }
-        }
+        directories.extend(cache_directories(&home, relative)?);
     }
     directories.sort();
     if apply {
         for directory in &directories {
             std::fs::remove_dir_all(directory)
                 .with_context(|| format!("Cannot remove {}", directory.display()))?;
+        }
+    }
+    Ok(directories)
+}
+
+pub(crate) fn is_link(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    metadata.is_symlink()
+}
+
+pub(crate) fn metadata_file(path: &Path, limit: u64) -> Result<Option<Vec<u8>>> {
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() && !is_link(&meta) => {}
+        Ok(_) => bail!("Invalid cache metadata file: {}", path.display()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    }
+    let mut bytes = Vec::new();
+    File::open(path)?.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        bail!("Cached metadata exceeds its limit");
+    }
+    Ok(Some(bytes))
+}
+
+pub(crate) fn cache_directories(home: &Path, relative: &str) -> Result<Vec<PathBuf>> {
+    let mut root = home.to_path_buf();
+    for component in Path::new(relative) {
+        root.push(component);
+        match root.symlink_metadata() {
+            Ok(meta) if is_link(&meta) => bail!("Unexpected link in cache: {}", root.display()),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let mut directories = Vec::new();
+    let canonical_root = root.canonicalize()?;
+    if !canonical_root.starts_with(home.canonicalize()?) {
+        bail!("Cache directory escapes Harness home: {}", root.display());
+    }
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        let meta = entry.metadata()?;
+        if is_link(&meta) {
+            bail!(
+                "Unexpected link in download cache: {}",
+                entry.path().display()
+            );
+        }
+        // Selection and server identity are files, not disposable payloads.
+        if meta.is_dir() {
+            if !entry.path().canonicalize()?.starts_with(&canonical_root) {
+                bail!(
+                    "Cache entry escapes its directory: {}",
+                    entry.path().display()
+                );
+            }
+            directories.push(entry.path());
         }
     }
     Ok(directories)
@@ -386,6 +416,7 @@ mod tests {
             assert!(linked.status.success(), "{:?}", linked);
         }
         assert!(prune_cache(&home, true).is_err());
+        assert!(crate::old_cache_bytes(&home, "1.0.0", true).is_err());
         assert_eq!(
             std::fs::read(outside.join("node/version/data")).unwrap(),
             b"keep"

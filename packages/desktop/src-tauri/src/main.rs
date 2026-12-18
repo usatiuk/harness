@@ -55,7 +55,6 @@ struct Bridge {
     helper_runtime: Mutex<Option<Arc<runtime::ServerRuntime>>>,
     shutdown: Mutex<Option<Result<(), String>>>,
     stopping: AtomicBool,
-    #[cfg(target_os = "linux")]
     relaunch: AtomicBool,
 }
 
@@ -560,7 +559,6 @@ async fn connect_server(
     let reader_credit = credit.clone();
     let diagnostic_owner = bridge.clone();
     tauri::async_runtime::spawn(async move {
-        let _prepared = prepared;
         let diagnostics = tauri::async_runtime::spawn(read_diagnostics(
             error,
             diagnostic_owner,
@@ -614,6 +612,7 @@ async fn connect_server(
             Ok(()) => "Harness server disconnected".into(),
             Err(error) => error.clone(),
         };
+        drop(prepared);
         let _ = complete.send(Some(result));
         let _ = channel.send(ServerEvent::Closed { message });
     });
@@ -761,19 +760,61 @@ async fn desktop_update(
                 error.to_string()
             });
         }
-        // The update is installed. Linux owns the relaunch itself in the exit
-        // handler below; other platforms keep Tauri's bundle-aware restart.
-        #[cfg(target_os = "linux")]
-        {
-            app.state::<Arc<Bridge>>()
-                .relaunch
-                .store(true, Ordering::Release);
-            app.exit(0);
-        }
-        #[cfg(not(target_os = "linux"))]
-        app.request_restart();
+        restart_desktop(&app);
     }
     Ok(Some(offered))
+}
+
+#[tauri::command]
+async fn desktop_cache(app: tauri::AppHandle, apply: bool) -> Result<u64, String> {
+    use tauri_plugin_dialog::DialogExt;
+    if env!("HARNESS_BUILD_MODE") != "release" {
+        return Err("Cache cleanup is available in installed releases.".into());
+    }
+    let bridge = app.state::<Arc<Bridge>>();
+    let home = bridge
+        .helper_runtime
+        .lock()
+        .await
+        .as_ref()
+        .ok_or("Local runtime is unavailable")?
+        .home()
+        .to_owned();
+    let cleanup = async {
+        if apply {
+            // Release our cache lease only after the control helper has finished.
+            bridge.shutdown().await?;
+            bridge.helper_runtime.lock().await.take();
+        }
+        tauri::async_runtime::spawn_blocking(move || {
+            harness_bootstrap::old_cache_bytes(&home, env!("HARNESS_PRODUCT_VERSION"), apply)
+                .map_err(|error| format!("{error:#}"))
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+    .await;
+    if apply {
+        // After shutdown the webview cannot reconnect, even if another process owns the cache.
+        if let Err(error) = &cleanup {
+            app.dialog()
+                .message(error.clone())
+                .title("Cache cleanup failed")
+                .blocking_show();
+        }
+        restart_desktop(&app);
+    }
+    cleanup
+}
+
+fn restart_desktop(app: &tauri::AppHandle) {
+    app.state::<Arc<Bridge>>()
+        .relaunch
+        .store(true, Ordering::Release);
+    #[cfg(target_os = "linux")]
+    app.exit(0);
+    #[cfg(not(target_os = "linux"))]
+    app.request_restart();
 }
 
 fn finish_desktop(app: &tauri::AppHandle) -> bool {
@@ -885,6 +926,7 @@ fn main() {
             server_ack,
             server_disconnect,
             desktop_update,
+            desktop_cache,
             reveal_host_settings,
             connection_command,
             cancel_connection_command
@@ -899,12 +941,9 @@ fn main() {
         .expect("Could not build the Harness desktop application");
     let code = application.run_return(move |app, event| {
         if matches!(event, tauri::RunEvent::Exit) {
-            #[cfg(target_os = "linux")]
             let relaunch = app.state::<Arc<Bridge>>().relaunch.load(Ordering::Acquire);
             let shutdown = finish_desktop(app);
-            // The update is already installed, so relaunch even after a failed
-            // shutdown to converge on the new version instead of stranding the
-            // user with a closed app.
+            // Tauri restarts after this callback returns. Linux relaunches the AppImage here.
             #[cfg(target_os = "linux")]
             {
                 if relaunch {
@@ -913,7 +952,7 @@ fn main() {
                     }
                 }
             }
-            if !shutdown {
+            if !shutdown && !relaunch {
                 app.cleanup_before_exit();
                 std::process::exit(1);
             }
