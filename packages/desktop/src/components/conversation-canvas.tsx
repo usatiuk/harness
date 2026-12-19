@@ -6,8 +6,8 @@ import {
   type ListProps,
   type VirtuosoHandle,
 } from "react-virtuoso";
-import { Ellipsis } from "lucide-react";
-import { IconButton } from "../ui.tsx";
+import { ArrowDown } from "lucide-react";
+import { Button, ControlTooltip, Icon } from "../ui.tsx";
 import type { TranscriptRow } from "../transcript.ts";
 
 interface CanvasContext {
@@ -122,12 +122,21 @@ export function ConversationCanvas({
       <div className="conversation-dock-layout" style={{ marginRight: gutter }}>
         <div className="conversation-dock-overlays">
           {running && !atBottom && rows.length > 0 && (
-            <IconButton
-              label="Jump to latest"
-              icon={Ellipsis}
-              className="jump-latest"
-              onClick={() => scroller.current?.scrollToIndex({ index: "LAST", align: "end" })}
-            />
+            <ControlTooltip label="Jump to latest">
+              <Button
+                variant="ghost"
+                aria-label="Jump to latest"
+                className="icon-control jump-latest"
+                onClick={() => scroller.current?.scrollToIndex({ index: "LAST", align: "end" })}
+              >
+                <Icon component={ArrowDown} />
+                <span className="jump-dots" aria-hidden="true">
+                  <i />
+                  <i />
+                  <i />
+                </span>
+              </Button>
+            </ControlTooltip>
           )}
           {activityOverlay}
         </div>

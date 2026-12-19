@@ -1238,6 +1238,45 @@ main {
   background: var(--surface-panel);
   pointer-events: auto;
 }
+.jump-dots {
+  display: none;
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .jump-latest:not(:hover, :focus-visible) .icon {
+    display: none;
+  }
+  .jump-latest:not(:hover, :focus-visible) .jump-dots {
+    display: flex;
+    align-items: center;
+    height: 16px;
+    gap: 3px;
+  }
+  .jump-dots i {
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: currentColor;
+    animation: jump-dot 1.15s ease-in-out infinite backwards;
+  }
+  .jump-dots i:nth-child(2) {
+    animation-delay: 140ms;
+  }
+  .jump-dots i:nth-child(3) {
+    animation-delay: 280ms;
+  }
+}
+@keyframes jump-dot {
+  0%,
+  44%,
+  100% {
+    opacity: 0.55;
+    transform: translateY(0);
+  }
+  22% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
 .conversation-page:has(.activities-slot) .transcript-clearance {
   box-sizing: content-box;
   padding-bottom: 24px;

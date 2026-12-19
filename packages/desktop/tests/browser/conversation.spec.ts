@@ -561,8 +561,25 @@ test("reading pauses follow, three-dot jump resumes it without changing dock geo
     element.scrollTop -= 450;
   });
   const jump = page.getByRole("button", { name: "Jump to latest" });
-  await expect(jump).toBeVisible();
+  const arrow = jump.locator("svg");
+  const dots = jump.locator(".jump-dots");
+  await expect(dots).toBeVisible();
+  await expect(arrow).toBeHidden();
+  const delays = await dots.evaluate((element) =>
+    element
+      .getAnimations({ subtree: true })
+      .filter((animation) => animation.playState === "running")
+      .map((animation) => animation.effect!.getTiming().delay),
+  );
+  expect(new Set(delays).size).toBe(3);
   await page.screenshot({ path: test.info().outputPath("floating-reading.png") });
+  const box = await jump.boundingBox();
+  await jump.hover();
+  await expect(arrow).toBeVisible();
+  await expect(dots).toBeHidden();
+  expect(await jump.boundingBox()).toEqual(box);
+  await page.mouse.move(0, 0);
+  await expect(dots).toBeVisible();
   const top = await page.locator(".conversation-scroll").evaluate((element) => element.scrollTop);
   const dock = await page.locator(".conversation-dock").boundingBox();
   await page.evaluate(() => window.canvasFixture.grow());
@@ -576,6 +593,31 @@ test("reading pauses follow, three-dot jump resumes it without changing dock geo
   expect(await page.locator(".conversation-dock").boundingBox()).toEqual(dock);
   await page.evaluate(() => window.canvasFixture.grow());
   await expect.poll(() => gap(page)).toBeLessThan(12);
+});
+
+test("jump shows a static arrow with reduced motion or keyboard focus", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.locator(".conversation-scroll").evaluate((element) => (element.scrollTop = 0));
+  const jump = page.getByRole("button", { name: "Jump to latest" });
+  await expect(jump.locator("svg")).toBeVisible();
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(jump.locator(".jump-dots")).toBeVisible();
+  await jump.focus();
+  await expect(jump.locator("svg")).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => gap(page)).toBeLessThan(12);
+});
+
+test.describe("touch jump", () => {
+  test.use({ hasTouch: true });
+  test("shows the arrow and jumps on the first tap", async ({ page }) => {
+    await page.locator(".conversation-scroll").evaluate((element) => (element.scrollTop = 0));
+    const jump = page.getByRole("button", { name: "Jump to latest" });
+    await expect(jump.locator("svg")).toBeVisible();
+    await expect(jump.locator(".jump-dots")).toBeHidden();
+    await jump.tap();
+    await expect.poll(() => gap(page)).toBeLessThan(12);
+  });
 });
 
 test("expanding the latest tool retains follow and keeps its output clear of the dock", async ({

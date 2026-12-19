@@ -783,8 +783,10 @@ status label is shown. A measured footer lets readers scroll the last message
 clear of the dock after the composer or approval area grows. Measured items
 contain their margins.
 Virtuoso opens at the latest edge, follows output at the bottom, and pauses
-when the reader scrolls away. Three dots return to latest during a running turn;
-their visibility does not change dock geometry. Earlier-history prepend uses
+when the reader scrolls away. During a running turn, Jump to latest shows
+three bouncing dots that switch instantly to a down arrow on hover or
+keyboard focus. Touch, reduced motion and forced colors use the static arrow.
+The control does not change dock geometry. Earlier-history prepend uses
 stable row keys and Virtuoso's `firstItemIndex`. Work groups use the transcript
 scroll surface. In-place resize anchoring follows Virtuoso's behavior, including
 when a disclosure slides or earlier history joins an existing group.
