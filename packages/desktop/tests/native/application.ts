@@ -19,12 +19,17 @@ const executable = resolve(
 const applicationOrigin = "http://tauri.localhost";
 const fixtureHomes = new Set<string>();
 
-/** Background owners outlive each GUI; teardown stops the captured test homes explicitly. */
+/** Keep-alive fixtures and failed tests can leave an owner in their isolated home. */
 export async function stopNativeOwners(): Promise<void> {
   for (const home of fixtureHomes) {
     const owner = await readDiscovery(home);
     if (owner) {
-      await stopServer(owner);
+      try {
+        await stopServer(owner);
+      } catch (error) {
+        // Last-disconnect shutdown can retire discovery before cleanup attaches.
+        if (await readDiscovery(home)) throw error;
+      }
       await expect.poll(() => NativeApplication.processExists(owner.pid)).toBe(false);
     }
     fixtureHomes.delete(home);
@@ -192,25 +197,74 @@ export class NativeApplication {
     await this.close();
   }
 
-  async close() {
+  async waitForNewConversation() {
+    // A cold profile downloads and extracts Node before the server can publish
+    // discovery. Keep that prerequisite separate from the UI assertion.
+    const failure = this.page.locator(".startup-card [role=alert]");
+    await expect
+      .poll(async () => (await readDiscovery(this.home)) !== null || failure.isVisible(), {
+        timeout: 60_000,
+      })
+      .toBe(true);
+    await expect(this.page.getByRole("heading", { name: "New conversation" })).toBeVisible();
+  }
+
+  private async waitForHelper(kind: "suspendedBridge" | "pendingStop"): Promise<number> {
+    const pattern =
+      kind === "suspendedBridge" ? " --host-bridge " : " --connection-command %server.stop";
+    const filter = `ParentProcessId = ${this.pid} AND Name = 'node.exe' AND CommandLine LIKE '%${pattern}%'`;
+    let pid = 0;
+    await expect
+      .poll(
+        async () => {
+          const { stdout } = await execute(
+            "powershell.exe",
+            [
+              "-NoProfile",
+              "-NonInteractive",
+              "-Command",
+              `(Get-CimInstance Win32_Process -Filter "${filter}").ProcessId`,
+            ],
+            { windowsHide: true },
+          );
+          pid = Number(stdout.trim());
+          return pid;
+        },
+        { message: `Expected one owned ${kind} helper` },
+      )
+      .toBeGreaterThan(0);
+    return pid;
+  }
+
+  async close(during?: "suspendedBridge" | "pendingStop") {
     try {
+      const helper = during && (await this.waitForHelper(during));
       if (this.child.exitCode === null && this.child.signalCode === null) {
-        await execute(
-          "powershell.exe",
-          [
-            "-NoProfile",
-            "-NonInteractive",
-            "-File",
-            resolve("tests/native/close-window.ps1"),
-            "-AppProcess",
-            String(this.pid),
-            "-Evidence",
-            join(this.artifacts, "close-window.json"),
-          ],
-          { timeout: 5_000, windowsHide: true },
-        );
+        const bridge = during === "suspendedBridge" ? helper : undefined;
+        const parent = ["-BridgeOf", String(this.pid)];
+        if (bridge) await this.controlProcess(bridge, "suspend", parent);
+        try {
+          await execute(
+            "powershell.exe",
+            [
+              "-NoProfile",
+              "-NonInteractive",
+              "-File",
+              resolve("tests/native/close-window.ps1"),
+              "-AppProcess",
+              String(this.pid),
+              "-Evidence",
+              join(this.artifacts, "close-window.json"),
+              ...(helper ? [`-${during}`, String(helper)] : []),
+            ],
+            { timeout: 5_000, windowsHide: true },
+          );
+        } finally {
+          if (bridge) await this.controlProcess(bridge, "resume", parent);
+        }
         // GUI shutdown detaches bridges; background owners have independent lifetime.
         await deadline(this.exited, 60_000, "Native application did not close");
+        if (helper) expect(await NativeApplication.processExists(helper)).toBe(false);
       }
       expect(this.child.signalCode, "Native process was terminated").toBeNull();
       expect(this.child.exitCode, "Native process exited unsuccessfully").toBe(0);
@@ -225,7 +279,12 @@ export class NativeApplication {
 
   async kill() {
     try {
-      await NativeApplication.terminate(this.child, this.exited);
+      // Kill only the GUI. Killing its tree would also terminate the detached
+      // server and bypass the disconnect behavior under test.
+      if (this.child.exitCode === null && this.child.signalCode === null) {
+        expect(this.child.kill("SIGKILL")).toBe(true);
+        await deadline(this.exited, 5_000, "Owned native process did not terminate");
+      }
     } finally {
       await this.browser.close();
     }
@@ -265,6 +324,15 @@ export class NativeApplication {
       this.controlledOwner = owner;
     }
     if (!owner) throw new Error("Missing suspended fixture owner");
+    await this.controlProcess(owner.pid, action, ["-ExpectedCommand", owner.command]);
+    return owner.pid;
+  }
+
+  private async controlProcess(
+    pid: number,
+    action: "suspend" | "resume" | "crash",
+    guard: string[],
+  ) {
     await execute(
       "powershell.exe",
       [
@@ -273,15 +341,13 @@ export class NativeApplication {
         "-File",
         resolve("tests/native/control-process.ps1"),
         "-TargetProcess",
-        String(owner.pid),
-        "-ExpectedCommand",
-        owner.command,
+        String(pid),
+        ...guard,
         "-Action",
         action,
       ],
       { windowsHide: true },
     );
-    return owner.pid;
   }
 
   static async processExists(pid: number): Promise<boolean> {

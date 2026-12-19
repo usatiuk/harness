@@ -1,34 +1,43 @@
 use crate::{
-    BuildIdentity, FileUse, NodePin, ReleaseManifest,
+    BuildIdentity, ExclusiveLock, FileUse, NodePin, ReleaseManifest,
     cache::{cache_directories, is_link, metadata_file},
     canonical_home, host_target, manifest,
     preparation::selected_server_directory,
 };
 use anyhow::{Context, Result, bail};
 use semver::Version;
-use std::{collections::HashSet, fs, path::Path};
+use std::{
+    collections::HashSet,
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 /// Count logical bytes from installed, superseded releases on this platform.
 /// Apply always recomputes the plan under exclusive ownership; previews can be stale.
 pub fn old_cache_bytes(home: &Path, current_version: &str, apply: bool) -> Result<u64> {
     let home = canonical_home(home)?;
-    let _usage = if apply {
-        // The server closes its socket before its process-lifetime lease is released.
-        let start = std::time::Instant::now();
-        loop {
-            if let Some(lease) = FileUse::try_exclusive(&home, "cache-use")? {
-                break lease;
-            }
-            if start.elapsed() >= std::time::Duration::from_secs(2) {
+    let (mut exclusive, _preview);
+    if apply {
+        exclusive = ExclusiveLock::new(&home, "cache-use")?;
+        let discovery = home.join(".running-server/discovery.json");
+        let start = Instant::now();
+        while !exclusive.try_acquire()? {
+            // The server unpublishes before teardown but holds its lease through exit.
+            // Discovery only shortens the wait; the lock alone authorizes deletion.
+            let elapsed = start.elapsed();
+            if elapsed >= Duration::from_secs(20)
+                || (elapsed >= Duration::from_secs(2) && discovery.try_exists()?)
+            {
                 bail!(
                     "Cache in use. Close other Harness clients and stop persistent servers first."
                 );
             }
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(50));
         }
     } else {
-        FileUse::shared(&home, "cache-use")?
-    };
+        _preview = FileUse::shared(&home, "cache-use")?;
+    }
     manifest::version(current_version)?;
     let current = Version::parse(current_version)?;
     let target = host_target()?;
@@ -172,7 +181,7 @@ fn directory_bytes(path: &Path) -> Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use std::{path::PathBuf, sync::mpsc};
 
     fn install(home: &Path, component: &str, version: &str, node: &str) -> PathBuf {
         let target = host_target().unwrap();
@@ -196,6 +205,32 @@ mod tests {
             .unwrap();
         }
         path
+    }
+
+    #[test]
+    fn cleanup_waits_for_an_unpublished_server_to_release_its_cache_lease() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let lease = crate::Cache::new(&home).unwrap();
+        let old = install(&home, "server", "1.0.0", "15.0.0");
+        // Shutdown can already have removed discovery before the desktop joins its helpers.
+        fs::create_dir(home.join(".running-server")).unwrap();
+        let expected = old_cache_bytes(&home, "2.0.0", false).unwrap();
+        std::thread::scope(|scope| {
+            let (done, result) = mpsc::channel();
+            scope.spawn(move || done.send(old_cache_bytes(&home, "2.0.0", true)).unwrap());
+            // Hold the real lease beyond the old two-second process-exit allowance.
+            assert_eq!(
+                result
+                    .recv_timeout(Duration::from_millis(2500))
+                    .unwrap_err(),
+                mpsc::RecvTimeoutError::Timeout
+            );
+            assert!(old.exists());
+            drop(lease);
+            assert_eq!(result.recv().unwrap().unwrap(), expected);
+        });
+        assert!(!old.exists());
     }
 
     #[test]
@@ -255,8 +290,11 @@ mod tests {
         fs::write(unknown.join("data"), b"keep").unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(&unknown, old[2].join("link")).unwrap();
+        fs::create_dir(home.join(".running-server")).unwrap();
+        fs::write(home.join(".running-server/discovery.json"), "{}").unwrap();
         assert_eq!(old_cache_bytes(&home, "2.0.0", false).unwrap(), expected);
-        assert!(old_cache_bytes(&home, "2.0.0", true).is_err());
+        let error = old_cache_bytes(&home, "2.0.0", true).unwrap_err();
+        assert!(error.to_string().contains("Cache in use"));
         assert!(old.iter().all(|item| item.exists()));
         drop(lease);
         assert_eq!(old_cache_bytes(&home, "2.0.0", true).unwrap(), expected);

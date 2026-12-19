@@ -37,6 +37,8 @@ import { ApprovalClient, APPROVAL_CLIENT_CONTRACT_VERSION } from "@harness/appro
 import { textOf } from "@harness/protocol";
 import { CacheUse } from "@harness/native";
 import { build } from "esbuild";
+import { updateGlobalSettings } from "@harness/config";
+import { SqliteStore } from "@harness/store-sqlite";
 
 // Owner-lifetime tests must not execute the developer account's startup files.
 const accountHome = join(tmpdir(), `harness-background-account-${randomUUID()}`);
@@ -165,6 +167,7 @@ it("upgrades on reconnect only when idle and never downgrades a newer owner", as
     expect(
       (await reconnect.history({ conversationId: conversation.id })).entries.length,
     ).toBeGreaterThan(0);
+    await stopServer(upgraded.identity);
     reconnect.closeConnection();
     expect(JSON.parse(await readFile(join(home, "server/current.json"), "utf8"))).toEqual({
       formatVersion: 1,
@@ -178,10 +181,10 @@ it("upgrades on reconnect only when idle and never downgrades a newer owner", as
     );
     throw error;
   } finally {
+    await stopHome(home);
     observer?.closeConnection();
     original?.close();
     upgraded?.close();
-    await stopHome(home);
     await rm(home, { recursive: true, force: true });
     await rm(bundles, { recursive: true, force: true });
   }
@@ -196,16 +199,15 @@ const launch = {
 };
 const exec = promisify(execFile);
 
-it("protects a cancelled managed candidate until its own cache guards are held", async () => {
+it("retires a cancelled managed candidate without waiting for stalled cache handoff", async () => {
   const home = await canonicalHome(join(tmpdir(), `harness-cache-handoff-${randomUUID()}`));
   const marker = join(home, "started");
   const gate = join(home, "release");
   const fixture = join(home, "gated.mjs");
   const cancel = new AbortController();
-  let borrowedClosed = false;
-  let handoff!: () => void;
-  const handedOff = new Promise<void>((resolveHandoff) => {
-    handoff = resolveHandoff;
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
   });
   let pending: ReturnType<typeof ensureLocalServer> | undefined;
   try {
@@ -226,8 +228,7 @@ await import(${JSON.stringify(pathToFileURL(entry).href)});`,
           return {
             close: () => {
               usage.close();
-              borrowedClosed = true;
-              handoff();
+              release();
             },
           };
         },
@@ -242,30 +243,21 @@ await import(${JSON.stringify(pathToFileURL(entry).href)});`,
     cancel.abort();
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
     expect(await readDiscovery(home)).toBeNull();
-    expect(borrowedClosed).toBe(false);
-    await writeFile(gate, "release");
-    await handedOff;
-    await vi.waitFor(async () => expect((await readDiscovery(home))?.pid).toBe(pid), {
-      timeout: 20_000,
-    });
-    const host = await attachLocalServer(home);
-    expect(host.identity.pid).toBe(pid);
-    host.close();
+    await released;
+    expect(processAlive(pid)).toBe(false);
   } finally {
     cancel.abort();
     await pending?.catch(() => undefined);
     await writeFile(gate, "release");
-    if (await readFile(marker, "utf8").catch(() => null))
-      await vi.waitFor(async () => expect(await readDiscovery(home)).not.toBeNull(), {
-        timeout: 20_000,
-      });
+    const pid = await readFile(marker, "utf8").catch(() => null);
+    if (pid) await waitForExit(Number(pid));
     await stopHome(home);
     await rm(home, { recursive: true, force: true });
   }
-}, 30_000);
+}, 15_000);
 
 it.each(["waiter", "bridge"])(
-  "cancels a Local %s before readiness without killing its launched owner",
+  "cancels a Local %s before readiness and retires an abandoned owner",
   async (mode) => {
     const started = performance.now();
     const phases: { phase: string; ms: number }[] = [];
@@ -357,11 +349,14 @@ phase('entry-returned');`,
       await vi.waitFor(async () => expect((await readDiscovery(home))?.pid).toBe(pid), {
         timeout: 20_000,
       });
-      phase("attach-fresh");
-      const fresh = await attachLocalServer(home);
-      expect(fresh.identity.pid).toBe(pid);
-      fresh.close();
-      phase("fresh-closed");
+      if (mode === "waiter") {
+        phase("attach-fresh");
+        const fresh = await attachLocalServer(home);
+        expect(fresh.identity.pid).toBe(pid);
+        fresh.close();
+      }
+      await waitForExit(pid);
+      expect(await readDiscovery(home)).toBeNull();
     } catch (error) {
       phase("primary-failure");
       await diagnose("cancellation.primary", error);
@@ -371,12 +366,8 @@ phase('entry-returned');`,
       abort.abort();
       if (bridge?.exitCode === null) bridge.kill();
       await writeFile(gate, "release");
-      if (await readFile(marker, "utf8").catch(() => null))
-        await vi.waitFor(async () => expect(await readDiscovery(home)).not.toBeNull(), {
-          timeout: 10_000,
-        });
-      phase("cleanup-stop");
-      await stopHome(home);
+      const pid = await readFile(marker, "utf8").catch(() => null);
+      if (pid) await waitForExit(Number(pid));
       phase("cleanup-remove");
       await rm(home, { recursive: true, force: true });
       phase("complete");
@@ -403,6 +394,10 @@ function processAlive(pid: number): boolean {
     if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
     throw error;
   }
+}
+
+async function waitForExit(pid: number) {
+  await vi.waitFor(() => expect(processAlive(pid)).toBe(false), { timeout: 20_000 });
 }
 
 it("retires its pending candidate before adopting another Local owner", async () => {
@@ -466,8 +461,6 @@ await import(${JSON.stringify(pathToFileURL(entry).href)});`,
     selected = await pending;
     expect(selected.identity).toEqual(winner.identity);
     expect(processAlive(pid)).toBe(false);
-    selected.close();
-    winner.close();
     phase("stop-selected-owner");
     await stopHome(home);
     expect(await readDiscovery(home)).toBeNull();
@@ -485,11 +478,11 @@ await import(${JSON.stringify(pathToFileURL(entry).href)});`,
     const candidatePid = pid;
     if (candidatePid !== undefined)
       await vi.waitFor(() => expect(processAlive(candidatePid)).toBe(false), { timeout: 20_000 });
+    phase("cleanup-stop");
+    await stopHome(home);
     if (pending) (await pending.catch(() => undefined))?.close();
     selected?.close();
     winner?.close();
-    phase("cleanup-stop");
-    await stopHome(home);
     if (independentOwner?.exitCode === null && independentOwner.signalCode === null)
       independentOwner.kill();
     await independentClosed;
@@ -600,13 +593,14 @@ it("converges simultaneous starters and rejects unauthenticated peers", async ()
     phase("cleanup-stop");
     unauthorized?.destroy();
     for (const host of hosts) host.close();
-    await stopHome(home);
+    if (hosts[0]) await waitForExit(hosts[0].identity.pid);
+    expect(await readDiscovery(home)).toBeNull();
     phase("cleanup-remove");
     await rm(home, { recursive: true, force: true });
   }
 }, 30_000);
 
-it("retires discovery on Local Stop and preserves server identity after restart", async () => {
+it("starts a fresh instance when reopening immediately after the last disconnect", async () => {
   const home = join(tmpdir(), `harness-background-restart-${randomUUID()}`);
   const { phase, failure } = backgroundPhases(home);
   let first: Awaited<ReturnType<typeof ensureLocalServer>> | undefined;
@@ -615,9 +609,6 @@ it("retires discovery on Local Stop and preserves server identity after restart"
     phase("launch-owner");
     first = await ensureLocalServer(home, launch);
     first.close();
-    phase("stop-owner");
-    await stopHome(home);
-    expect(await readDiscovery(home)).toBeNull();
     phase("restart-owner");
     restarted = await ensureLocalServer(home, launch);
     expect(restarted.identity.serverId).toBe(first.identity.serverId);
@@ -629,7 +620,8 @@ it("retires discovery on Local Stop and preserves server identity after restart"
     phase("cleanup-stop");
     first?.close();
     restarted?.close();
-    await stopHome(home);
+    if (first) await waitForExit(first.identity.pid);
+    if (restarted) await waitForExit(restarted.identity.pid);
     phase("cleanup-remove");
     await rm(home, { recursive: true, force: true });
   }
@@ -656,16 +648,15 @@ it("does not claim shutdown succeeded when a live server's discovery disappears"
     });
     await observer.start();
     expect(await observer.peer.request(serverInfoRequest, {})).toEqual(host.identity);
-    observer.closeConnection();
   } finally {
     await replaceJson(join(home, ".running-server", "discovery.json"), discovery);
-    host.close();
     await stopServer(host.identity);
+    host.close();
     await rm(home, { recursive: true, force: true });
   }
 }, 30000);
 
-it("preserves a pending conversation after its last observers and bridge parent exit", async () => {
+it("keep-alive preserves a pending conversation after its last observers and bridge parent exit", async () => {
   const home = join(tmpdir(), `harness-background-parent-${randomUUID()}`);
   const { phase, failure } = backgroundPhases(home);
   phase("launch-bridge-owner");
@@ -721,6 +712,7 @@ it("preserves a pending conversation after its last observers and bridge parent 
     phase("await-approval");
     await client.deliver(conversation.id, "survive the last client", "send");
     await pending;
+    await updateGlobalSettings(home, (doc) => ({ ...doc, desktop: { keepServerRunning: true } }));
     phase("leave-last-observers");
     first.close();
     client.closeConnection();
@@ -803,26 +795,43 @@ it("rejects an existing home writable by other users without starting or changin
   }
 }, 10000);
 
-it("retries classified startup contention but never retries a broken entry point", async () => {
+it("waits for the previous SQLite owner but never retries a broken entry point", async () => {
   const home = await canonicalHome(join(tmpdir(), `harness-background-startup-${randomUUID()}`));
   const marker = join(home, "attempts");
   const fixture = join(home, "startup.mjs");
-  let identity: Awaited<ReturnType<typeof ensureLocalServer>>["identity"] | undefined;
   try {
+    // Model the interval between discovery retirement and store.close().
+    const previous = new SqliteStore(join(home, "store.db"), undefined, undefined, {
+      exclusive: true,
+    });
     await writeFile(
       fixture,
-      `import {appendFile,writeFile} from 'node:fs/promises';await appendFile(${JSON.stringify(marker)},'attempt\\n');try{await writeFile(${JSON.stringify(join(home, "contention"))},'seen',{flag:'wx'});process.exitCode=76;}catch(error){if(error.code!=='EEXIST')throw error;await import(${JSON.stringify(pathToFileURL(entry).href)});}`,
+      `import {writeFileSync} from "node:fs";
+process.on("exit", code => writeFileSync(${JSON.stringify(marker)}, String(code)));
+await import(${JSON.stringify(pathToFileURL(entry).href)});`,
     );
-    const host = await ensureLocalServer(home, {
+    const pending = ensureLocalServer(home, {
       executable: process.execPath,
       env: ownerEnvironment,
       args: ["--conditions=development", "--import=tsx", fixture, "--background"],
     });
-    identity = host.identity;
-    expect(await readFile(marker, "utf8")).toBe("attempt\nattempt\n");
+    try {
+      await Promise.race([
+        vi.waitFor(async () => expect(await readFile(marker, "utf8")).toBe("76"), {
+          timeout: 15_000,
+        }),
+        pending.then(() => {
+          throw new Error("Second owner acquired a locked database");
+        }),
+      ]);
+    } finally {
+      previous.close();
+    }
+    const host = await pending;
+    await stopServer(host.identity);
     host.close();
-    await stopServer(identity);
-    identity = undefined;
+    await waitForExit(host.identity.pid);
+    await rm(marker);
     await writeFile(
       fixture,
       `import {appendFile} from 'node:fs/promises';await appendFile(${JSON.stringify(marker)},'broken\\n');process.exitCode=1;`,
@@ -830,7 +839,7 @@ it("retries classified startup contention but never retries a broken entry point
     await expect(
       ensureLocalServer(home, { executable: process.execPath, args: [fixture] }),
     ).rejects.toThrow("exit 1");
-    expect(await readFile(marker, "utf8")).toBe("attempt\nattempt\nbroken\n");
+    expect(await readFile(marker, "utf8")).toBe("broken\n");
   } finally {
     await stopHome(home);
     await rm(home, { recursive: true, force: true });
@@ -848,10 +857,8 @@ it("rejects discovery copied from another directory", async () => {
     await expect(ensureLocalServer(other, launch)).rejects.toThrow("another Harness home");
     expect((await readDiscovery(home))?.instanceId).toBe(owner.identity.instanceId);
   } finally {
-    if (owner !== undefined) {
-      owner.close();
-    }
     await stopHome(home);
+    owner?.close();
     await rm(home, { recursive: true, force: true });
     await rm(other, { recursive: true, force: true });
   }

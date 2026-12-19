@@ -6206,8 +6206,7 @@ test("host settings default off and persist on the selected host without loading
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   await page.getByRole("tab", { name: "Application", exact: true }).click();
   const keep = page.getByRole("checkbox", {
-    name: "Keep this server running after desktop exit",
-    exact: true,
+    name: /Keep this server running/,
   });
   await expect(keep).not.toBeChecked();
   expect(await page.evaluate(() => window.composerFixture.instructionsReads)).toBe(0);
@@ -6274,9 +6273,7 @@ test("host instructions preserve dirty edits through settings revalidation and f
   await expect(editor).toHaveValue("Original guidance");
   await editor.fill("Keep my unsaved edit");
   await page.getByRole("tab", { name: "Application", exact: true }).click();
-  await page
-    .getByRole("checkbox", { name: "Keep this server running after desktop exit", exact: true })
-    .check();
+  await page.getByRole("checkbox", { name: /Keep this server running/ }).check();
   await expect(page.getByRole("status")).toContainText("Server settings saved.");
   await page.getByRole("tab", { name: "Instructions", exact: true }).click();
   await expect(editor).toHaveValue("Keep my unsaved edit");
@@ -6332,8 +6329,7 @@ test("host instructions and keep-running follow selected execution host rather t
   await expect(page.getByRole("status")).toContainText("Instructions saved.");
   await page.getByRole("tab", { name: "Application", exact: true }).click();
   const keep = page.getByRole("checkbox", {
-    name: "Keep this server running after desktop exit",
-    exact: true,
+    name: /Keep this server running/,
   });
   await keep.check();
   await expect(page.getByRole("status")).toContainText("Server settings saved.");

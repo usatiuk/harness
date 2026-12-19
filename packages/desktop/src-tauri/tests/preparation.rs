@@ -63,9 +63,13 @@ async fn source_development_runs_the_workspace_without_installing_a_runtime() {
         .arg("--connection-command")
         .arg(r#"{"type":"config.read"}"#);
     let (_cancel, canceled) = watch::channel(false);
-    let result = command::execute(process, canceled, |_| Ok(()), Some(Duration::from_secs(30)))
-        .await
-        .unwrap();
+    let result = tokio::time::timeout(
+        Duration::from_secs(30),
+        command::execute(process, canceled, |_| Ok(())),
+    )
+    .await
+    .expect("read source configuration")
+    .unwrap();
     assert_eq!(result["selectedHostId"], "local");
     assert!(!home.join("runtime").exists());
     assert!(!home.join("server").exists());
@@ -105,9 +109,13 @@ async fn actual_preparation_and_command_retain_one_cache_lease_through_exit() {
         .arg("--connection-command")
         .arg(r#"{"type":"config.read"}"#);
     let (_cancel, canceled) = watch::channel(false);
-    let result = command::execute(process, canceled, |_| Ok(()), Some(Duration::from_secs(30)))
-        .await
-        .unwrap();
+    let result = tokio::time::timeout(
+        Duration::from_secs(30),
+        command::execute(process, canceled, |_| Ok(())),
+    )
+    .await
+    .expect("read installed configuration")
+    .unwrap();
     assert_eq!(result["selectedHostId"], "local");
     drop(prepared);
     assert!(

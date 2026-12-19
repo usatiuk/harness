@@ -17,6 +17,9 @@ import { fileURLToPath } from "node:url";
 function reportProgress(event: import("@harness/connections").StartupProgress) {
   process.stderr.write(JSON.stringify(event) + "\n");
 }
+function reportReady() {
+  process.stderr.write('{"type":"ownerReady"}\n');
+}
 const source = BUILD_IDENTITY.target === "development";
 if (source)
   process.env.HARNESS_HOME ??= fileURLToPath(
@@ -68,9 +71,7 @@ try {
                 defaultHome(),
               )
             ).launch;
-      await runLocalBridge(defaultHome(), { ...launch, progress: reportProgress }, (identity) => {
-        process.stderr.write(JSON.stringify({ type: "serverOwner", identity }) + "\n");
-      });
+      await runLocalBridge(defaultHome(), { ...launch, progress: reportProgress }, reportReady);
     } else {
       await runRemoteBridge(value.host, value.runtime);
     }
@@ -116,10 +117,7 @@ try {
         ...(process.argv.includes("--desktop-bridge") ? { progress: reportProgress } : {}),
         retainUse: () => new CacheUse(defaultHome()),
       },
-      process.argv.includes("--desktop-bridge")
-        ? (identity) =>
-            process.stderr.write(JSON.stringify({ type: "serverOwner", identity }) + "\n")
-        : undefined,
+      process.argv.includes("--desktop-bridge") ? reportReady : undefined,
     );
   else await runStdioServer();
 } catch (error) {

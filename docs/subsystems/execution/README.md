@@ -192,7 +192,10 @@ of later owned starts, covering an in-flight devcontainer CLI after server SIGKI
 A replacement same-home server establishes its subscriber before retiring the old
 guardian. Existing SQLite ownership excludes two live servers for one home.
 Guardian failure closes the server rather than continuing unguarded. Graceful
-shutdown drains views, stops all owned environments and retires the guardian.
+shutdown first prevents new starts and cancels pending provisioning, including
+starts awaited by workspace RPCs. It then drains views, stops all owned
+environments and retires the guardian. A client disconnect alone does not
+cancel provisioning while the shared server remains running.
 Rootless Unix sockets and Docker Desktop are supported; other remote Docker
 endpoints fail clearly before provisioning. The guardian needs Docker socket access,
 just like the server; it does not delete containers or volumes.

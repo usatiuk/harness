@@ -87,7 +87,7 @@ program
   .command("server")
   .description("run the headless Harness server")
   .option("--stdio", "serve an isolated connection-owned server over stdin/stdout")
-  .option("--background", "run the shared server independently of clients")
+  .option("--background", "start the shared server (enable keep-alive to run without clients)")
   .option("--bridge", "attach stdin/stdout to the shared background server")
   .action(async (opts: { stdio?: boolean; background?: boolean; bridge?: boolean }) => {
     if ([opts.stdio, opts.background, opts.bridge].filter(Boolean).length !== 1)

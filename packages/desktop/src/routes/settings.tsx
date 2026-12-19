@@ -596,14 +596,14 @@ export function SettingsPage({
               >
                 <Input type="hidden" name="intent" value="server-settings" />
                 <Checkbox
-                  label="Keep this server running after desktop exit"
+                  label="Keep this server running after the last client disconnects"
                   name="keepServerRunning"
                   defaultChecked={settings.settings.keepServerRunning}
                   disabled={disconnected}
                 />
                 <p className="muted">
-                  Saved on {connections.label}. When off, exit stops this server unless another
-                  client is connected.
+                  Saved on {connections.label}. When off, the last disconnect stops the server and
+                  interrupts running work, even if the connection drops unexpectedly.
                 </p>
               </AutoSaveForm>
             </SettingsGroup>

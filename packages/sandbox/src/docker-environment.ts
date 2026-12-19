@@ -111,9 +111,16 @@ export class DockerEnvironmentPool {
     }
   }
 
-  async close(): Promise<void> {
+  /** Interrupt starts now; running containers stay available until their views have drained. */
+  beginShutdown(): void {
+    if (this.#closing) return;
     this.#closing = true;
-    const results = await Promise.allSettled(this.list().map((environment) => environment.close()));
+    for (const environment of this.#environments.values()) environment.beginShutdown();
+  }
+
+  async close(): Promise<void> {
+    this.beginShutdown();
+    const results = await Promise.allSettled(this.list().map((environment) => environment.stop()));
     const errors = results.flatMap((result) =>
       result.status === "rejected" ? [result.reason as unknown] : [],
     );
@@ -162,8 +169,13 @@ export class DockerEnvironment {
     });
   }
 
-  close(): Promise<void> {
+  beginShutdown(): void {
     this.#closed = true;
+    this.#cancelProvision();
+  }
+
+  close(): Promise<void> {
+    this.beginShutdown();
     return this.stop();
   }
 

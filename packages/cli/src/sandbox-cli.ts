@@ -17,7 +17,28 @@ async function workspace(path: string, action: "start" | "stop") {
     });
     try {
       await client.start();
-      return await client.peer.request(sandboxWorkspaceRequest, { path, action });
+      const handle = await client.peer.request(sandboxWorkspaceRequest, { path, action });
+      if (action === "start") {
+        if (!handle) throw new Error("Server did not return the started Docker workspace");
+        // The server owns the environment; remain a client until the shell exits.
+        const result = spawnSync(
+          "docker",
+          [
+            "exec",
+            "-it",
+            "-u",
+            handle.remoteUser,
+            "-w",
+            handle.remoteWorkspaceFolder,
+            handle.containerId,
+            "bash",
+            "-l",
+          ],
+          { stdio: "inherit" },
+        );
+        if (result.error) throw result.error;
+        process.exitCode = result.status ?? 1;
+      }
     } finally {
       client.closeConnection();
       local.close();
@@ -27,27 +48,8 @@ async function workspace(path: string, action: "start" | "stop") {
   }
 }
 
-/** The terminal belongs to this process; its Docker environment belongs to the shared server. */
-export async function runSandboxShell(cwd?: string): Promise<void> {
-  const handle = await workspace(resolve(cwd ?? process.cwd()), "start");
-  if (!handle) throw new Error("Server did not return the started Docker workspace");
-  const result = spawnSync(
-    "docker",
-    [
-      "exec",
-      "-it",
-      "-u",
-      handle.remoteUser,
-      "-w",
-      handle.remoteWorkspaceFolder,
-      handle.containerId,
-      "bash",
-      "-l",
-    ],
-    { stdio: "inherit" },
-  );
-  if (result.error) throw result.error;
-  process.exitCode = result.status ?? 1;
+export function runSandboxShell(cwd?: string): Promise<void> {
+  return workspace(resolve(cwd ?? process.cwd()), "start");
 }
 
 export async function runSandboxStop(cwd?: string): Promise<void> {

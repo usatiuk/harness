@@ -7,16 +7,11 @@ import { pathToFileURL } from "node:url";
 import { deviceAuthFixture } from "@harness/testkit";
 import { NativeApplication, stopNativeOwners } from "./application.ts";
 import { canonicalHome, readDiscovery, stopServer } from "@harness/connections/node";
-import {
-  seedHistory,
-  seedChildOnlyPages,
-  commandProvider,
-  streamingProvider,
-  keepLocalServerRunning,
-} from "./fixtures.ts";
+import { seedHistory, seedChildOnlyPages, commandProvider, streamingProvider } from "./fixtures.ts";
 import { httpGateway, json, sse } from "../../../litellm/src/http-fixture.ts";
 import {
   expandWorkGroup,
+  manageConnections,
   setProjectFolder,
   settingsSection,
   showModelControls,
@@ -117,7 +112,6 @@ test("code-only execution reviews concrete child calls and keeps nested history 
 
 async function profile(directory: string) {
   const home = await canonicalHome(join(directory, "app"));
-  await keepLocalServerRunning(home);
   await writeFile(
     join(home, "settings.json"),
     JSON.stringify({ version: 1, model: { provider: "demo", model: "demo-1", preset: "high" } }),
@@ -482,53 +476,62 @@ test("server crash is visible and restart recovers the selected conversation", a
   }
 });
 
-test("quitting keeps a real background command alive until explicit server stop", async ({}, info) => {
-  const directory = info.outputPath("profile");
-  const marker = join(directory, "command.pid");
-  const home = await canonicalHome(join(directory, "app"));
-  await keepLocalServerRunning(home);
-  const provider = await commandProvider(
-    join(directory, "app"),
-    `$PID | Set-Content -LiteralPath '${marker.replace(/'/gu, "''")}'; Write-Output 'command-started'; Start-Sleep -Seconds 300`,
+for (const keepAlive of [false, true]) {
+  test(
+    keepAlive
+      ? "keep-alive preserves a real background command until explicit server stop"
+      : "killing the last desktop stops the server and its real background command",
+    async ({}, info) => {
+      const directory = info.outputPath("profile");
+      const marker = join(directory, "command.pid");
+      const home = await canonicalHome(join(directory, "app"));
+      const provider = await commandProvider(
+        home,
+        `$PID | Set-Content -LiteralPath '${marker.replace(/'/gu, "''")}'; Write-Output 'command-started'; Start-Sleep -Seconds 300`,
+        { keepAlive },
+      );
+      const app = await NativeApplication.launch(directory, info.outputPath("app"));
+      try {
+        const page = app.page;
+        await app.waitForNewConversation();
+        await setProjectFolder(page, directory);
+        await page
+          .getByRole("textbox", { name: "Message", exact: true })
+          .fill("run the background command");
+        await page.getByRole("button", { name: "Send", exact: true }).click();
+        await expect(page.getByTestId("assistant-message")).toContainText("Command is running");
+        await expect(page.locator(".activities")).toContainText("1 running");
+        await expect
+          .poll(async () => {
+            try {
+              return (await readFile(marker, "utf8")).trim();
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+              throw error;
+            }
+          })
+          .toMatch(/^\d+$/u);
+        const commandPid = Number((await readFile(marker, "utf8")).trim());
+        const owner = await readDiscovery(home);
+        if (!owner) throw new Error("Missing fixture owner");
+        expect(await NativeApplication.processExists(commandPid)).toBe(true);
+        if (keepAlive) {
+          await app.close();
+          expect(await NativeApplication.processExists(commandPid)).toBe(true);
+          expect(await NativeApplication.processExists(owner.pid)).toBe(true);
+          await stopServer(owner);
+        } else await app.kill();
+        await expect.poll(() => NativeApplication.processExists(commandPid)).toBe(false);
+        await expect.poll(() => NativeApplication.processExists(owner.pid)).toBe(false);
+        expect(await readDiscovery(home)).toBeNull();
+        expect(app.errors).toEqual([]);
+      } finally {
+        await app.kill();
+        await provider.close();
+      }
+    },
   );
-  const app = await NativeApplication.launch(directory, info.outputPath("app"));
-  try {
-    const page = app.page;
-    await expect(page.getByRole("heading", { name: "New conversation" })).toBeVisible();
-    await setProjectFolder(page, directory);
-    await page
-      .getByRole("textbox", { name: "Message", exact: true })
-      .fill("run the background command");
-    await page.getByRole("button", { name: "Send", exact: true }).click();
-    await expect(page.getByTestId("assistant-message")).toContainText("Command is running");
-    await expect(page.locator(".activities")).toContainText("1 running");
-    await expect
-      .poll(async () => {
-        try {
-          return (await readFile(marker, "utf8")).trim();
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
-          throw error;
-        }
-      })
-      .toMatch(/^\d+$/u);
-    const commandPid = Number((await readFile(marker, "utf8")).trim());
-    const serverPid = await app.serverPid();
-    expect(await NativeApplication.processExists(commandPid)).toBe(true);
-    await app.close();
-    expect(await NativeApplication.processExists(commandPid)).toBe(true);
-    expect(await NativeApplication.processExists(serverPid)).toBe(true);
-    const owner = await readDiscovery(app.home);
-    if (!owner) throw new Error("Missing fixture owner");
-    await stopServer(owner);
-    await expect.poll(() => NativeApplication.processExists(commandPid)).toBe(false);
-    expect(await NativeApplication.processExists(serverPid)).toBe(false);
-    expect(app.errors).toEqual([]);
-  } finally {
-    await app.close();
-    await provider.close();
-  }
-});
+}
 
 test("Local retains browser sign-in and completes cancellable device-code sign-in", async ({}, info) => {
   const directory = info.outputPath("profile");
@@ -810,20 +813,49 @@ test("queue and steer submit through the data action while a turn waits for appr
   }
 });
 
-test("quitting detaches from a suspended background owner without stopping it", async ({}, info) => {
+test("the native window disappears while the desktop joins a suspended bridge", async ({}, info) => {
   const directory = info.outputPath("profile");
   await profile(directory);
   const app = await NativeApplication.launch(directory, info.outputPath("app"));
-  await expect(app.page.getByRole("heading", { name: "New conversation" })).toBeVisible();
-  const serverPid = await app.controlServer("suspend");
   try {
-    await app.close();
-    expect(await NativeApplication.processExists(serverPid)).toBe(true);
+    await app.waitForNewConversation();
+    const serverPid = await app.serverPid();
+    await app.close("suspendedBridge");
+    await expect.poll(() => NativeApplication.processExists(serverPid)).toBe(false);
   } finally {
-    await app.controlServer("resume");
     await app.close();
   }
 });
+
+for (const inFlightStop of [false, true]) {
+  const reason = inFlightStop ? "during Local Stop" : "on last disconnect";
+  test(`the desktop exits with a suspended owner ${reason}`, async ({}, info) => {
+    const directory = info.outputPath("profile");
+    await profile(directory);
+    const app = await NativeApplication.launch(directory, info.outputPath("app"));
+    try {
+      await app.waitForNewConversation();
+      const serverPid = await app.controlServer("suspend");
+      try {
+        if (inFlightStop) {
+          const { page } = app;
+          await manageConnections(page);
+          await page.getByText("Server actions", { exact: true }).click();
+          const stop = page.getByRole("button", { name: "Stop server", exact: true });
+          await page.getByRole("dialog", { name: "Connections" }).locator(stop).click();
+          await page.getByRole("alertdialog").locator(stop).click();
+        }
+        await app.close(inFlightStop ? "pendingStop" : undefined);
+        expect(await NativeApplication.processExists(serverPid)).toBe(true);
+      } finally {
+        await app.controlServer("resume");
+      }
+      await expect.poll(() => NativeApplication.processExists(serverPid)).toBe(false);
+    } finally {
+      await app.close();
+    }
+  });
+}
 
 test("the saved sandbox remains visible and first send uses the supported selection", async ({}, info) => {
   const directory = info.outputPath("profile");
@@ -870,14 +902,14 @@ test("a second app reuses the same owner and remains usable after the first quit
   const first = await NativeApplication.launch(firstDirectory, info.outputPath("first"));
   let second: NativeApplication | undefined;
   try {
-    await expect(first.page.getByRole("heading", { name: "New conversation" })).toBeVisible();
+    await first.waitForNewConversation();
     const ownerPid = await first.serverPid();
     second = await NativeApplication.launch(
       info.outputPath("second-profile"),
       info.outputPath("second"),
       home,
     );
-    await expect(second.page.getByRole("heading", { name: "New conversation" })).toBeVisible();
+    await second.waitForNewConversation();
     expect(await second.serverPid()).toBe(ownerPid);
     await first.close();
     expect(await second.serverPid()).toBe(ownerPid);

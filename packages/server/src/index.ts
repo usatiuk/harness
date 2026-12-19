@@ -77,6 +77,7 @@ export interface ServerComposition {
   host: HarnessRpcHost;
   store: SqliteStore;
   connect(connection: RpcConnection): HarnessRpcSession;
+  keepAlive(): Promise<boolean>;
   close(): Promise<void>;
 }
 export interface ServerHarness {
@@ -311,6 +312,8 @@ export async function buildServerComposition(
     };
     const doClose = async (): Promise<void> => {
       try {
+        // Tracked workspace RPCs can be waiting on a shared devcontainer start.
+        sandbox.environments.beginShutdown();
         // Stop shared admission before aborting peer-owned auth interactions. Drain
         // both lifetimes before disposing sessions or the store, including failures.
         const results = await Promise.allSettled([
@@ -339,7 +342,12 @@ export async function buildServerComposition(
       }
     };
     closeForDockerFailure = close;
-    return { service, host, store, connect, close };
+    const keepAlive = async () => {
+      // The final client may disconnect while its settings save is committing.
+      await appState.settingsTail;
+      return (await readGlobalSettings(home)).desktop?.keepServerRunning ?? false;
+    };
+    return { service, host, store, connect, keepAlive, close };
   } catch (error) {
     const cleanupErrors: unknown[] = [];
     try {

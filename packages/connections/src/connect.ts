@@ -16,6 +16,7 @@ import { forwardBridgeInput } from "./bridge-input.ts";
 import { withServerLifecycle } from "./lifecycle.ts";
 import { selectInitialServer, serverReleaseVersion } from "./selection.ts";
 import {
+  AuthenticationClosed,
   canonicalHome,
   connectDiscovered,
   privateRuntimeDirectory,
@@ -74,6 +75,25 @@ export async function attachLocalServer(
 const unavailable = (error: unknown): boolean =>
   ["ECONNREFUSED", "ENOENT", "ECONNRESET"].includes((error as NodeJS.ErrnoException).code ?? "");
 
+/** A reset is not proof of retirement: reattach before deciding whether to upgrade. */
+async function existingOwner(home: string, signal?: AbortSignal): Promise<HostConnection | null> {
+  for (let retry = true; ; retry = false) {
+    const discovery = await readDiscovery(home);
+    if (!discovery) return null;
+    try {
+      return await attachDiscovered(home, discovery, signal);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ECONNRESET" && retry) continue;
+      if (code === "ECONNREFUSED" || code === "ENOENT") return null;
+      // The retiring owner withdraws discovery before closing pending peers.
+      // A live owner can also reject admission (capacity, invalid token).
+      if (error instanceof AuthenticationClosed && !(await readDiscovery(home))) return null;
+      throw error;
+    }
+  }
+}
+
 /** SQLite arbitrates ownership; only its classified contention exit permits another attempt. */
 export async function ensureLocalServer(
   requestedHome: string,
@@ -98,22 +118,17 @@ async function ensureOwnedServer(
 ): Promise<HostConnection> {
   signal?.throwIfAborted();
   const directory = await privateRuntimeDirectory(home);
-  const existing = await readDiscovery(home);
-  if (existing !== null) {
+  const existing = await existingOwner(home, signal);
+  if (existing) {
+    const incoming =
+      launch.selection === undefined ? undefined : serverReleaseVersion(launch.selection);
+    if (incoming === undefined || compareVersions(existing.identity.productVersion, incoming) >= 0)
+      return existing;
     try {
-      const host = await attachDiscovered(home, existing, signal);
-      const incoming =
-        launch.selection === undefined ? undefined : serverReleaseVersion(launch.selection);
-      if (incoming === undefined || compareVersions(host.identity.productVersion, incoming) >= 0)
-        return host;
-      try {
-        await stopConnection(host.connection, host.identity, false, true);
-        signal?.throwIfAborted();
-      } finally {
-        host.close();
-      }
-    } catch (error) {
-      if (!unavailable(error)) throw error;
+      await stopConnection(existing.connection, existing.identity, signal, true);
+      signal?.throwIfAborted();
+    } finally {
+      existing.close();
     }
   }
   if (launch.selection !== undefined) await selectInitialServer(home, launch.selection);
@@ -192,17 +207,25 @@ async function ensureOwnedServer(
         if (!usage) child.channel?.unref();
       }
       if (usage !== undefined) {
-        // The child cannot open SQLite until we accept its guard handoff. A
-        // cancelled observer may leave it starting, but cannot drop protection.
-        const expiry = setTimeout(() => child.kill("SIGKILL"), 20_000);
+        // Before the cache handoff this is only our candidate: it cannot
+        // have opened SQLite or admitted other clients. Keep the borrowed
+        // lease until it exits; never kill a shared owner on cancellation.
+        const cancel = () => child.kill("SIGKILL");
+        const expiry = setTimeout(cancel, 20_000);
+        signal?.addEventListener("abort", cancel, { once: true });
+        const finishHandoff = () => {
+          clearTimeout(expiry);
+          signal?.removeEventListener("abort", cancel);
+        };
         const held = (message: unknown) => {
+          if (child.killed) return;
           if (JSON.stringify(message) !== '{"type":"cache-use-held"}') {
             childError = new Error("Invalid server cache-use handoff");
             child.kill("SIGKILL");
             return;
           }
           child.off("message", held);
-          clearTimeout(expiry);
+          finishHandoff();
           usage.close();
           child.send({ type: "cache-use-accepted" }, (error: Error | null) => {
             child.channel?.unref();
@@ -213,7 +236,7 @@ async function ensureOwnedServer(
           });
         };
         child.on("message", held);
-        child.once("close", () => clearTimeout(expiry));
+        child.once("close", finishHandoff);
       }
       child.once("error", (error) => {
         childError = error;
@@ -281,10 +304,14 @@ async function ensureOwnedServer(
         if (!unavailable(error)) throw error;
       }
     }
-    // Two new SQLite openers may both lose their SHARED -> EXCLUSIVE upgrade.
-    // Stagger only this classified failure, with finite starts and readiness time.
-    if (exited === 76 && attempts < 8) {
-      await delay(randomInt(50, 201), undefined, { signal });
+    // Discovery retires before SQLite is released. Back off while the old
+    // owner drains. Don't repeatedly launch processes throughout a potentially
+    // long host startup window when an unrelated owner holds the database.
+    if (exited === 76) {
+      if (attempts === 8) throw await startupFailure("Server database is still in use");
+      const backoff = 50 * 2 ** (attempts - 1);
+      await delay(randomInt(backoff, backoff * 2), undefined, { signal });
+      if (Date.now() >= deadline) break;
       await start();
     }
     await delay(50, undefined, { signal });
@@ -298,7 +325,7 @@ async function ensureOwnedServer(
 export async function runLocalBridge(
   home: string,
   launch?: ServerLaunch,
-  onConnected?: (identity: ServerIdentity) => void,
+  onConnected?: () => void,
 ): Promise<void> {
   const attempt = new AbortController();
   let host: HostConnection | undefined;
@@ -327,7 +354,7 @@ export async function runLocalBridge(
       ? await ensureLocalServer(home, launch, attempt.signal)
       : await attachLocalServer(home, attempt.signal);
     attempt.signal.throwIfAborted();
-    onConnected?.(host.identity);
+    onConnected?.();
     const socket = host.socket;
     socket.pipe(process.stdout);
     await new Promise<void>((resolve, reject) => {
@@ -353,27 +380,23 @@ export async function runLocalBridge(
 }
 
 /** Use an independent control connection, so an initialized GUI/TUI peer is untouched. */
-export async function stopServer(identity: ServerIdentity, ifAlone = false): Promise<void> {
-  return withServerLifecycle(identity.home, (home) => {
-    if (!sameHome(identity.home, home)) throw new Error("Server belongs to another Harness home");
-    return stopOwnedServer(identity, ifAlone);
-  });
-}
-
-async function stopOwnedServer(identity: ServerIdentity, ifAlone: boolean): Promise<void> {
-  const discovery = await readDiscovery(identity.home);
-  if (discovery === null)
-    throw new Error("Server discovery is unavailable; shutdown outcome is unknown");
-  if (
-    !sameHome(discovery.home, identity.home) ||
-    discovery.instanceId !== identity.instanceId ||
-    discovery.serverId !== identity.serverId
-  )
-    throw new Error("Server instance changed; reconnect before stopping it");
-  const host = await attachDiscovered(identity.home, discovery);
-  try {
-    await stopConnection(host.connection, identity, ifAlone);
-  } finally {
-    host.close();
-  }
+export function stopServer(identity: ServerIdentity, signal?: AbortSignal): Promise<void> {
+  return withServerLifecycle(
+    identity.home,
+    async (home) => {
+      if (!sameHome(identity.home, home)) throw new Error("Server belongs to another Harness home");
+      const discovery = await readDiscovery(home);
+      if (discovery === null)
+        throw new Error("Server discovery is unavailable; shutdown outcome is unknown");
+      if (discovery.instanceId !== identity.instanceId || discovery.serverId !== identity.serverId)
+        throw new Error("Server instance changed; reconnect before stopping it");
+      const host = await attachDiscovered(home, discovery, signal);
+      try {
+        await stopConnection(host.connection, identity, signal);
+      } finally {
+        host.close();
+      }
+    },
+    signal,
+  );
 }

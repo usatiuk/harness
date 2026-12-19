@@ -238,7 +238,7 @@ function CommandCenter({
     { label: "Selected host defaults", value: "settings" },
     { label: "MCP servers / permissions / credentials", value: "mcp" },
     { label: "Return to conversation", value: "done" },
-    { label: "Quit TUI (keep servers running)", value: "quit" },
+    { label: "Quit TUI", value: "quit" },
   ];
   const actions = [
     "Connect / select",

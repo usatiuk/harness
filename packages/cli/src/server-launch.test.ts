@@ -42,7 +42,6 @@ it("keeps the selected release when an isolated launch conflicts with its shared
       "shared Local server is running",
     );
     expect((await readServerSelection(home))?.directory).toBe(initial);
-    host.close();
     await stopServer(host.identity);
     stopped = true;
     await selectStdioServer({ ...launch, selection: rebuilt });
@@ -50,8 +49,8 @@ it("keeps the selected release when an isolated launch conflicts with its shared
     await expect(selectStdioServer(launch)).rejects.toThrow("Selected server changed");
     expect((await readServerSelection(home))?.directory).toBe(rebuilt);
   } finally {
-    host.close();
     if (!stopped) await stopServer(host.identity);
+    host.close();
     await rm(temporary, { recursive: true, force: true });
   }
 }, 30_000);

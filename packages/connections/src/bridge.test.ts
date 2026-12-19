@@ -19,7 +19,7 @@ import {
 import { replaceJson } from "./json-file.ts";
 
 it.each(["--attach-only", "--bridge", "--desktop-bridge"])(
-  "%s detaches with bounded queued input and reports owners only for desktop",
+  "%s detaches with bounded queued input and reports readiness only for desktop",
   async (mode) => {
     const home = await canonicalHome(join(tmpdir(), `harness-bridge-${randomUUID()}`));
     const directory = await privateRuntimeDirectory(home);
@@ -80,7 +80,7 @@ it.each(["--attach-only", "--bridge", "--desktop-bridge"])(
       bridge.stdin.destroy();
       expect((await closed)[0]).toBe(0);
       if (mode === "--desktop-bridge")
-        expect(JSON.parse(diagnostics)).toEqual({ type: "serverOwner", identity });
+        expect(JSON.parse(diagnostics)).toEqual({ type: "ownerReady" });
       else expect(diagnostics).toBe("");
       expect(sockets.size).toBe(1);
     } finally {

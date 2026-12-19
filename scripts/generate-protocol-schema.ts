@@ -77,10 +77,8 @@ import {
 import {
   serverInfoRequest,
   serverStopRequest,
-  serverReleaseRequest,
   managementInspectRequest,
   managementStopRequest,
-  managementReleaseRequest,
 } from "@harness/connections";
 
 import { mcpRpcMessages } from "@harness/mcp/client";
@@ -110,10 +108,8 @@ const messages: readonly RpcMessage[] = [
   ...coreRpcMessages,
   serverInfoRequest,
   serverStopRequest,
-  serverReleaseRequest,
   managementInspectRequest,
   managementStopRequest,
-  managementReleaseRequest,
   approvalDecideRequest,
   approvalCreatedNotification,
   approvalResolvedNotification,

@@ -47,7 +47,7 @@ independent of home length. Windows admission uses a narrow NAPI adapter enforci
 current-account DACLs and remote-client rejection; Node owns connected streams.
 Canceled admission drains its overlapped operation before releasing memory and
 handles. A dedicated wait thread leaves Node's filesystem worker pool available.
-Management v1 inspection, exact-instance stop and conditional release work before
+Management v1 inspection and exact-instance stop work before
 the application handshake; application RPC still requires its strict handshake.
 Connect-time release upgrades use the same management stop with an idle condition.
 The engine's existing busy check includes turns, queued input and plugin-owned
@@ -62,7 +62,12 @@ remote Windows rejection remain explicit release qualification work.
 Launchers execute the background owner directly. If startup adopts another
 authenticated owner, it retires and joins its own superseded candidate before
 returning, preventing that child from becoming a late replacement after Stop.
-Cancellation before owner selection leaves the detached candidate independent.
+A managed candidate cannot open SQLite until it acquires its own cache lease
+and the launcher accepts the handoff. Cancellation before that point retires
+the candidate under the launcher's lease; afterwards the owner is independent.
+After publication it has five seconds to admit its first authenticated peer;
+if abandoned it applies the same host policy as a last disconnect. This initial
+handoff bound never delays shutdown once a client has connected.
 
 The controlling machine's `client.json` registry is separate from server settings.
 It initially contains only Local and stores structured WSL/SSH routes, selected
@@ -256,6 +261,9 @@ Bootstrap recalculates the candidates under exclusive ownership. A running CLI,
 another desktop or a persistent server can block deletion. Current and newer
 versions, the selected server, newest cached CLI, development builds and their
 required runtimes stay installed. Remote hosts are unaffected.
+Only explicit deletion waits for exclusive cache use. A published owner
+produces a busy result after two seconds; an unpublished server can take
+up to twenty seconds to drain. Discovery never authorizes deletion.
 
 Settings → Application offers an explicit desktop update check and install/restart
 action through the official Tauri updater. The native command verifies the offered
@@ -300,39 +308,35 @@ verification and cache writes retain the exact original signed bytes.
 The 0.9.0 signing-key rotation intentionally breaks automatic upgrades from old
 trust roots; those installations require manual installation. No legacy ARM root
 extension, normalization, dual trust or signature bypass is retained.
-Desktop exit conditionally releases all observed execution owners (Local, SSH
-and WSL), including nonselected or already-disconnected hosts. The execution
-host's global-only `desktop.keepServerRunning` defaults false and is read at
-release time, not mirrored in client/native state. Settings → Application reads
-and changes the selected host's value through existing settings RPC. The known
-legacy client-local preference is accepted then stripped, never copied into a
-remote config. Explicit Stop/Restart is independent of keep-running.
+The shared server owns its lifetime. When the last authenticated client leaves,
+the server waits for admitted settings writes and checks the execution host's
+global `desktop.keepServerRunning` (default false) before admitting another
+client. Pending authentication cannot
+keep a server alive. Unless opted in, the server interrupts active work and
+performs orderly shutdown without a grace period or idle check. A settings
+read failure is reported and the server shuts down.
+Reopening after shutdown begins starts a new instance. Settings → Application
+uses the selected host's settings RPC; no client or native policy copy exists.
+Explicit Stop/Restart overrides keep-alive.
 
-The server shares one conditional-release decision between public/management
-controls. Explicit release relinquishes that socket; concurrent disposable exit
-controls do not count each other as remaining consumers. A live/newly arriving
-client still prevents stop. Ordinary socket closure never arms a deferred stop.
-Host switching, manual Disconnect, TUI detach and network loss retain detach-only
-semantics. False-default desktop exit may interrupt work when no other client
-owns it; this is not a new idle timer or idle-only shutdown policy.
+Desktop, TUI, Local, WSL and SSH use the same rule, including manual Disconnect,
+client crashes and detected network loss. Host switching retains connected
+clients. The Docker shell command keeps its client connected for the shell's
+lifetime because server shutdown stops the environment.
 
 Logical desktop RPC closure shares one awaited physical bridge close with manager
 teardown. Protocol, writer and acknowledgement failures release that observer;
-discarded frames receive no credit. Native shutdown includes already-draining
-bridges and waits for their shared completion before independent conditional
-owner releases. Existing native exit obligations retain only target/expected
-identity and coalesce aliases by authenticated server ID. Desktop-only bridge
-reporting captures that identity from the same connection; normal CLI bridge
-stderr stays unchanged. Remote exit controls use cached attach-only bootstrap:
-no provisioning/startup or successor-owner stop. Failures remain bounded and
-observable, not converted into missing-owner success.
-Local discovery/authentication/readiness and contention waits are cancellable.
+discarded frames receive no credit. Normal window destruction precedes native
+exit cleanup. The desktop joins its own helpers and bridges, including those
+already draining. It neither remembers owners nor contacts hosts at exit.
+Desktop bridges signal readiness without passing server identities to native code.
+Local discovery, authentication, readiness, contention and Stop waits are
+cancellable. Cancelling an observer never rolls back an accepted Stop.
 A bridge observes EOF before readiness while holding early RPC input within the
-transport bound; cancellation closes the observer and leaves launched owners
-independent.
+transport bound; cancellation closes the observer without killing a shared owner.
 
-The shared headless owner (`server --background`) outlives clients, including
-the `server --bridge` process that started it. Its private discovery directory
+The shared headless owner (`server --background`) has the same lifetime policy
+regardless of which client started it. Its private discovery directory
 contains atomic stable-home identity, per-instance endpoint metadata and an
 authentication secret. A bounded preamble authenticates before RPC and returns
 the owner identity; connections reject a different canonical home or instance.
@@ -347,7 +351,8 @@ library's dispatch queue, so a final response received with EOF is delivered
 before pending unanswered requests are rejected. Its internal closure marker is
 recognized by object identity and is never a wire method. Peer closure remains
 terminal even when an initialization handler or response finishes afterward.
-Only classified SQLite startup contention permits bounded staggered starts;
+Only classified SQLite startup contention permits bounded staggered starts.
+After eight launches or the startup deadline the client reports the failure;
 broken packages and inaccessible or unsafe existing homes fail visibly. New
 Windows homes use an ACL applied atomically at creation. The bootstrap and Node
 server share the native Win32 check for existing homes. POSIX verifies ownership
@@ -361,8 +366,9 @@ never remove discovery. Discovery is removed before releasing SQLite ownership.
 Switching visible roots does not stop either conversation tree. A same-root reload is blocked
 by a running turn and confirmed when background activities exist; acceptance
 closes only that root and its descendants, aborts pending work, disposes its
-plugin services, then attaches a fresh activation. RPC connection close removes its observer; shared server ownership preserves
-accepted work. The explicitly selected isolated stdio launcher closes its composition
+plugin services, then attaches a fresh activation. RPC connection close removes its
+observer; accepted work continues while the server remains running.
+The explicitly selected isolated stdio launcher closes its composition
 on exit. Other roots are unaffected by
 closing or reloading one root.
 

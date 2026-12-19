@@ -122,7 +122,7 @@ pub async fn prepare(
         );
         #[cfg(windows)]
         command.creation_flags(0x08000000);
-        let value = crate::command::execute(command, canceled, progress, None).await?;
+        let value = crate::command::execute(command, canceled, progress).await?;
         let paths = serde_json::from_value(value).map_err(|error| error.to_string())?;
         Ok(ServerRuntime { cache, paths })
     }

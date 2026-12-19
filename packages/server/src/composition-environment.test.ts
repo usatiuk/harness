@@ -4,8 +4,10 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { HarnessClient, createInProcessMessageConnectionPair } from "@harness/client";
 import { initializeUserShellEnvironment } from "@harness/execution";
-import { nativeSandboxAvailable } from "@harness/sandbox";
+import { nativeSandboxAvailable, sandboxWorkspaceRequest } from "@harness/sandbox";
 import { SqliteStore } from "@harness/store-sqlite";
+import * as devcontainer from "../../sandbox/src/devcontainer.ts";
+import { DockerGuardian } from "../../sandbox/src/docker-guardian.ts";
 import { buildServerComposition, buildServerHarness } from "./index.ts";
 import { appSettingsRequest } from "./client-protocol.ts";
 
@@ -119,4 +121,48 @@ it("releases database ownership when environment initialization fails before san
     exclusive: true,
   });
   reopened.close();
+});
+
+it("cancels a detached peer's pending Docker start on server shutdown and releases SQLite", async () => {
+  const { root, home } = await fixture();
+  vi.spyOn(DockerGuardian.prototype, "ensure").mockResolvedValue();
+  const stop = vi.spyOn(devcontainer, "stopSandbox").mockResolvedValue(0);
+  let started!: (signal: AbortSignal) => void;
+  const provisioning = new Promise<AbortSignal>((resolve) => (started = resolve));
+  let rejectStart!: (error: Error) => void;
+  vi.spyOn(devcontainer, "provisionDevcontainer").mockImplementation(
+    (_, { signal }) =>
+      new Promise((_, reject) => {
+        rejectStart = reject;
+        signal!.addEventListener("abort", () => reject(new Error("devcontainer up aborted")));
+        started(signal!);
+      }),
+  );
+  const pair = createInProcessMessageConnectionPair();
+  const harness = await buildServerHarness(pair.right);
+  const client = new HarnessClient({
+    connection: pair.left,
+    client: { name: "sandbox-test", version: "1" },
+  });
+  try {
+    await client.start();
+    const detached = new Promise<void>((resolve) => pair.right.onClose(() => resolve()));
+    const request = client.peer.request(sandboxWorkspaceRequest, { path: root, action: "start" });
+    const rejected = expect(request).rejects.toThrow();
+    const signal = await provisioning;
+    client.closeConnection();
+    await Promise.all([detached, rejected]);
+    expect(signal.aborted).toBe(false);
+    const closing = harness.close();
+    expect(signal.aborted).toBe(true);
+    await closing;
+    expect(stop).toHaveBeenCalledOnce();
+    const reopened = new SqliteStore(join(home, "store.db"), undefined, undefined, {
+      exclusive: true,
+    });
+    reopened.close();
+  } finally {
+    rejectStart?.(new Error("test cleanup"));
+    await harness.close();
+  }
 });

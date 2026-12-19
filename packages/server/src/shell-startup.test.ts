@@ -41,6 +41,7 @@ it.skipIf(process.platform === "win32" || !existsSync("/bin/bash"))(
       join(home, "settings.json"),
       JSON.stringify({
         version: 1,
+        desktop: { keepServerRunning: true },
         model: { provider: "demo", model: "demo-1" },
         plugins: {
           sandbox: { backend: "none" },

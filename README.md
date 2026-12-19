@@ -159,19 +159,23 @@ qualification targets Windows. Published SSH deployment and upgrades pass;
 published WSL2 deployment remains unverified.
 
 Desktop and TUI attach to the same background server for each execution
-environment and OS account. Switching hosts or disconnecting preserves accepted
-work. Installed clients prepare the newer of their required server release and the
+environment and OS account. Switching hosts keeps existing connections open.
+Installed clients prepare the newer of their required server release and the
 saved selection on connect. They reuse newer owners and never downgrade. An older
 idle server is replaced automatically; active turns or background work leave it
 running and show a warning to finish/stop the work and reconnect. No separate server
-update action is needed. Desktop exit defaults to stopping each connected host’s
-server when no other client uses it. To opt in to background work, select that
-host and save “Keep this server running after desktop exit” in Settings →
-Application. This is host-local `desktop.keepServerRunning` in that server’s
-`$HARNESS_HOME/settings.json`, shared by all its clients, not a saved-connection
-preference. The old client-local preference is retired; opt in separately on
-each host. Host switching, Disconnect and TUI exit still detach without stopping
-work. Explicit Stop/Restart remains available. Provider credential changes require an
+update action is needed.
+
+**By default the last disconnect shuts down the server and interrupts running
+work.** This includes quitting the desktop or TUI, a crash, manual Disconnect,
+or a lost SSH or WSL connection once the host detects it. The desktop closes
+without waiting for servers to finish. Reopening starts a fresh server unless
+another client stayed connected or keep-alive is on.
+
+To leave work running without clients, select the host and enable **Keep this
+server running after the last client disconnects** in Settings → Application.
+This sets `desktop.keepServerRunning` in that host's `$HARNESS_HOME/settings.json`
+for all its clients. Explicit Stop/Restart still interrupts work. Provider credential changes require an
 explicit server restart. There is no tray or login autostart.
 The exclusive database lock protects the server in its normal `~/.harness`
 directory. Connections do not select alternative homes or profiles.
@@ -191,8 +195,9 @@ harness resume --ssh user@host
 harness --host saved-host-id
 ```
 
-The shared headless owner is `harness server --background`; `harness server --bridge`
-ensures it is ready and attaches stdin/stdout. Bridge EOF leaves its work running.
+`harness server --background` starts the shared server and disconnects; enable
+keep-alive first to run it without clients. `harness server --bridge`
+ensures it is ready and attaches stdin/stdout. Bridge EOF is a disconnect.
 The launchers reuse this owner. New Harness homes are user-private;
 background connections reject existing homes writable by other OS users.
 `harness server --stdio` remains an isolated connection-owned entry point. It emits only NDJSON

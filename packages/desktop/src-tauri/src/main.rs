@@ -19,7 +19,7 @@ use tauri_plugin_updater::UpdaterExt;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::ChildStdin,
-    sync::{Mutex, Notify, oneshot, watch},
+    sync::{Mutex, Notify, OnceCell, oneshot, watch},
 };
 
 #[derive(Clone, serde::Serialize)]
@@ -33,11 +33,9 @@ enum ServerEvent {
 }
 
 struct Server {
-    id: u64,
     credit: Arc<Notify>,
     cancel: watch::Sender<bool>,
     input: Arc<Mutex<Option<ChildStdin>>>,
-    stop: Option<oneshot::Sender<()>>,
     done: watch::Receiver<Option<Result<(), String>>>,
 }
 
@@ -51,9 +49,8 @@ struct Bridge {
     servers: Mutex<HashMap<u64, Server>>,
     commands: Mutex<HashMap<u64, ConnectionCommand>>,
     next_id: AtomicU64,
-    exit_owners: Mutex<HashMap<String, serde_json::Value>>,
     helper_runtime: Mutex<Option<Arc<runtime::ServerRuntime>>>,
-    shutdown: Mutex<Option<Result<(), String>>>,
+    shutdown: OnceCell<Result<(), String>>,
     stopping: AtomicBool,
     relaunch: AtomicBool,
 }
@@ -61,37 +58,7 @@ struct Bridge {
 impl Bridge {
     async fn shutdown(self: &Arc<Self>) -> Result<(), String> {
         // Window exit and the Windows installer must join the same owned work.
-        let mut completed = self.shutdown.lock().await;
-        if let Some(result) = completed.as_ref() {
-            return result.clone();
-        }
-        let failures: Vec<_> = [self.close_all().await, release_owners(self).await]
-            .into_iter()
-            .filter_map(Result::err)
-            .collect();
-        let result = if failures.is_empty() {
-            Ok(())
-        } else {
-            Err(failures.join("; "))
-        };
-        *completed = Some(result.clone());
-        result
-    }
-
-    async fn remember_owner(
-        &self,
-        target: &serde_json::Value,
-        identity: &serde_json::Value,
-    ) -> Result<(), String> {
-        let server_id = identity["serverId"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .ok_or("Owner diagnostic has no server identity")?;
-        self.exit_owners.lock().await.insert(
-            server_id.into(),
-            serde_json::json!({"type":"desktop.exit", "target":target, "identity":identity}),
-        );
-        Ok(())
+        self.shutdown.get_or_init(|| self.close_all()).await.clone()
     }
 
     async fn begin_operation(
@@ -115,19 +82,15 @@ impl Bridge {
 
     async fn close(&self, id: u64) -> Result<(), String> {
         let (already_exited, mut done) = {
-            let mut servers = self.servers.lock().await;
-            let Some(server) = servers.get_mut(&id) else {
+            let servers = self.servers.lock().await;
+            let Some(server) = servers.get(&id) else {
                 return Ok(());
             };
             let already_exited = server.done.borrow().is_some();
             let _ = server.cancel.send(true);
-            if let Some(stop) = server.stop.take() {
-                let _ = stop.send(());
-            }
             (already_exited, server.done.clone())
         };
-        // Keep closing bridges visible to app shutdown. Every caller waits for
-        // the same completion before conditional release of remembered execution owners.
+        // Keep closing bridges visible to app shutdown until the child exits.
         let result = done
             .wait_for(|result| result.is_some())
             .await
@@ -176,41 +139,6 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn remembered_owners_share_identity_not_alias_and_survive_disconnect() {
-        let bridge = Arc::new(Bridge::default());
-        let local = serde_json::json!({"host":{"kind":"local","id":"local"},"runtime":null});
-        let remote =
-            serde_json::json!({"host":{"kind":"ssh","id":"alias"},"runtime":{"home":"/host"}});
-        bridge
-            .remember_owner(
-                &local,
-                &serde_json::json!({"serverId":"one","instanceId":"old"}),
-            )
-            .await
-            .unwrap();
-        bridge
-            .remember_owner(
-                &remote,
-                &serde_json::json!({"serverId":"one","instanceId":"new"}),
-            )
-            .await
-            .unwrap();
-        bridge
-            .remember_owner(
-                &local,
-                &serde_json::json!({"serverId":"two","instanceId":"other"}),
-            )
-            .await
-            .unwrap();
-        bridge.close_all().await.unwrap();
-        let owners = bridge.exit_owners.lock().await;
-        assert_eq!(owners.len(), 2);
-        assert_eq!(owners["one"]["identity"]["instanceId"], "new");
-        assert_eq!(owners["one"]["target"], remote);
-        assert_eq!(owners["two"]["target"], local);
-    }
-
-    #[tokio::test]
     async fn shutdown_cancels_and_awaits_preparation_and_rejects_new_admission() {
         let bridge = Arc::new(Bridge::default());
         let (id, mut canceled, complete) = bridge.begin_operation().await.unwrap();
@@ -249,25 +177,21 @@ mod tests {
     async fn app_shutdown_waits_for_an_already_closing_bridge() {
         let bridge = Arc::new(Bridge::default());
         let (cancel, mut canceled) = watch::channel(false);
-        let (stop, stopped) = oneshot::channel();
         let (complete, done) = watch::channel(None);
         bridge.servers.lock().await.insert(
             1,
             Server {
-                id: 1,
                 credit: Arc::new(Notify::new()),
                 cancel,
                 input: Arc::new(Mutex::new(None)),
-                stop: Some(stop),
                 done,
             },
         );
         let observer = bridge.clone();
         let detach = tokio::spawn(async move { observer.close(1).await });
-        stopped.await.expect("disconnect began");
-        canceled.borrow_and_update();
+        canceled.changed().await.expect("disconnect began");
         let owner = bridge.clone();
-        let mut shutdown = tokio::spawn(async move { owner.close_all().await });
+        let mut shutdown = tokio::spawn(async move { owner.shutdown().await });
         // A second cancellation signal establishes that shutdown has found the
         // draining observer. Completion must still belong to the bridge owner.
         tokio::select! {
@@ -322,8 +246,6 @@ async fn read_frames(
 
 async fn read_diagnostics(
     error: tokio::process::ChildStderr,
-    bridge: Arc<Bridge>,
-    target: serde_json::Value,
     channel: Channel<ServerEvent>,
 ) -> Result<String, String> {
     let mut reader = BufReader::new(error);
@@ -348,8 +270,7 @@ async fn read_diagnostics(
                     .map_err(|e| e.to_string())?;
                 continue;
             }
-            if event["type"] == "serverOwner" {
-                bridge.remember_owner(&target, &event["identity"]).await?;
+            if event["type"] == "ownerReady" {
                 channel
                     .send(ServerEvent::OwnerReady)
                     .map_err(|e| e.to_string())?;
@@ -486,7 +407,7 @@ async fn execute_connection_command(
     let prepared = prepare_helper(&app, bridge, canceled.clone(), progress).await?;
     let mut process = prepared.command();
     process.arg("--connection-command").arg(command.to_string());
-    command::execute(process, canceled, progress, None).await
+    command::execute(process, canceled, progress).await
 }
 #[tauri::command]
 async fn server_connect(
@@ -504,7 +425,7 @@ async fn server_connect(
 
 async fn connect_server(
     app: &tauri::AppHandle,
-    bridge: &Arc<Bridge>,
+    bridge: &Bridge,
     channel: Channel<ServerEvent>,
     host: serde_json::Value,
     runtime: Option<serde_json::Value>,
@@ -550,21 +471,15 @@ async fn connect_server(
     )));
     let output = child.stdout.take().expect("spawned piped stdout");
     let error = child.stderr.take().expect("spawned piped stderr");
-    let (stop, stopped) = oneshot::channel();
     let (complete, done) = watch::channel(None);
     let owner_input = input.clone();
     let credit = Arc::new(Notify::new());
     let (cancel, canceled) = watch::channel(false);
     let owner_cancel = cancel.clone();
     let reader_credit = credit.clone();
-    let diagnostic_owner = bridge.clone();
+    let mut stopped = canceled.clone();
     tauri::async_runtime::spawn(async move {
-        let diagnostics = tauri::async_runtime::spawn(read_diagnostics(
-            error,
-            diagnostic_owner,
-            target,
-            channel.clone(),
-        ));
+        let diagnostics = tauri::async_runtime::spawn(read_diagnostics(error, channel.clone()));
         let stream_channel = channel.clone();
         let mut stream = tauri::async_runtime::spawn(async move {
             read_frames(output, &stream_channel, id, reader_credit, canceled).await
@@ -576,7 +491,7 @@ async fn connect_server(
                 stream_result = Some(result);
                 None
             },
-            _ = stopped => None,
+            _ = stopped.changed() => None,
         };
         // Release writes and frame credit before waiting for either pipe owner.
         let _ = owner_cancel.send(true);
@@ -619,11 +534,9 @@ async fn connect_server(
     servers.insert(
         id,
         Server {
-            id,
             credit,
             cancel,
             input,
-            stop: Some(stop),
             done,
         },
     );
@@ -642,9 +555,6 @@ async fn server_write(
     let (input, mut cancel) = {
         let slot = bridge.servers.lock().await;
         let server = slot.get(&id).ok_or("Harness server is disconnected")?;
-        if server.id != id {
-            return Err("Desktop connection is obsolete".into());
-        }
         (server.input.clone(), server.cancel.subscribe())
     };
     if *cancel.borrow() {
@@ -665,9 +575,6 @@ async fn server_write(
 async fn server_ack(bridge: tauri::State<'_, Arc<Bridge>>, id: u64) -> Result<(), String> {
     let slot = bridge.servers.lock().await;
     let server = slot.get(&id).ok_or("Harness server is disconnected")?;
-    if server.id != id {
-        return Err("Desktop connection is obsolete".into());
-    }
     server.credit.notify_one();
     Ok(())
 }
@@ -676,36 +583,7 @@ async fn server_ack(bridge: tauri::State<'_, Arc<Bridge>>, id: u64) -> Result<()
 async fn server_disconnect(bridge: tauri::State<'_, Arc<Bridge>>, id: u64) -> Result<(), String> {
     bridge.close(id).await
 }
-async fn release_owners(bridge: &Bridge) -> Result<(), String> {
-    // Successful connections retain their exit obligation after manual disconnect.
-    // Every physical bridge has drained before independent controls can release owners.
-    let owners: Vec<_> = bridge.exit_owners.lock().await.values().cloned().collect();
-    if owners.is_empty() {
-        return Ok(());
-    }
-    let prepared = bridge
-        .helper_runtime
-        .lock()
-        .await
-        .clone()
-        .ok_or("Execution owners have no prepared control helper")?;
-    let mut failures = Vec::new();
-    for owner in owners {
-        let mut process = prepared.command();
-        process.arg("--connection-command").arg(owner.to_string());
-        let (_cancel, canceled) = watch::channel(false);
-        if let Err(error) =
-            command::execute(process, canceled, |_| Ok(()), Some(Duration::from_secs(25))).await
-        {
-            failures.push(error);
-        }
-    }
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(failures.join("; "))
-    }
-}
+
 #[tauri::command]
 async fn desktop_update(
     app: tauri::AppHandle,
@@ -782,7 +660,7 @@ async fn desktop_cache(app: tauri::AppHandle, apply: bool) -> Result<u64, String
         .to_owned();
     let cleanup = async {
         if apply {
-            // Release our cache lease only after the control helper has finished.
+            // Bootstrap waits for exclusive cache access after all our helpers exit.
             bridge.shutdown().await?;
             bridge.helper_runtime.lock().await.take();
         }
@@ -931,12 +809,6 @@ fn main() {
             connection_command,
             cancel_connection_command
         ])
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                window.app_handle().exit(0);
-            }
-        })
         .build(context)
         .expect("Could not build the Harness desktop application");
     let code = application.run_return(move |app, event| {

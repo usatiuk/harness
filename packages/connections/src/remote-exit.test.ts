@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { HarnessClient } from "@harness/client";
@@ -8,22 +8,20 @@ import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
-import { updateGlobalSettings } from "@harness/config";
 import { ensureLocalServer, stopServer } from "./connect.ts";
 import { canonicalHome, readDiscovery } from "./local.ts";
-import { runConnectionCommand } from "./commands.ts";
+import { stopRemoteServer } from "./commands.ts";
 import { shellQuote } from "./remote.ts";
 
 // Substitute SSH execution only: run the actual generated remote command, source
 // bridge, authentication and management RPC against an isolated execution account.
 it.skipIf(process.platform === "win32")(
-  "remote desktop exit attaches only, shares host policy and never stops a successor",
+  "remote desktop forwards readiness and last bridge exit shuts down the owner without a control",
   async () => {
     const root = join(tmpdir(), `harness-remote-exit-${randomUUID()}`);
     const home = await canonicalHome(join(root, "home"));
     const bin = join(root, "bin");
     const directory = join(root, "cached-server");
-    const marker = join(root, "bridge-modes");
     await mkdir(bin, { recursive: true });
     await mkdir(directory);
     const q = shellQuote;
@@ -35,7 +33,6 @@ it.skipIf(process.platform === "win32")(
 set -eu
 test "$1" = --run-cached-server
 test "$2" = cached-server
-printf '%s\\n' "$3" >> ${q(marker)}
 exec ${q(process.execPath)} --conditions=development --import=tsx ${q(resolve("packages/server/src/bin.ts"))} "$3"
 `,
     );
@@ -75,10 +72,6 @@ exec ${q(process.execPath)} --conditions=development --import=tsx ${q(resolve("p
     try {
       owner = await ensureLocalServer(home, launch);
       const identity = owner.identity;
-      // Release only the fixture's transport. No application observer remains.
-      const detached = once(owner.socket, "close");
-      owner.socket.end();
-      await detached;
       const bridge = spawn(
         process.execPath,
         [
@@ -99,56 +92,27 @@ exec ${q(process.execPath)} --conditions=development --import=tsx ${q(resolve("p
       });
       try {
         await client.start();
+        owner.close();
+        owner = undefined;
+        // A stale explicit Stop cannot interrupt the active bridge.
+        await expect(
+          stopRemoteServer(host, runtime, { ...identity, instanceId: randomUUID() }, { env }),
+        ).rejects.toThrow("Server instance changed");
         expect(await client.peer.request(serverInfoRequest, {})).toEqual(identity);
-        expect(JSON.parse(diagnostics)).toEqual({ type: "serverOwner", identity });
       } finally {
         bridge.stdin.end();
         await bridgeClosed;
         client.closeConnection();
       }
-      await updateGlobalSettings(home, (doc) => ({ ...doc, desktop: { keepServerRunning: true } }));
-      const exit = () =>
-        runConnectionCommand({ type: "desktop.exit", target: { host, runtime }, identity }, "", {
-          env,
-        });
-      await exit();
-      expect((await readDiscovery(home))?.instanceId).toBe(identity.instanceId);
-      await updateGlobalSettings(home, (doc) => ({
-        ...doc,
-        desktop: { keepServerRunning: false },
-      }));
-      await exit();
+      expect(JSON.parse(diagnostics)).toEqual({ type: "ownerReady" });
+      await expect.poll(() => readDiscovery(home), { timeout: 10_000 }).toBeNull();
+      // Even a missing owner must not be restarted by explicit Stop.
+      await expect(stopRemoteServer(host, runtime, identity, { env })).rejects.toThrow();
       expect(await readDiscovery(home)).toBeNull();
-      // A missing owner must not be silently restarted by the control path.
-      await expect(exit()).rejects.toThrow();
-      expect(await readDiscovery(home)).toBeNull();
-      owner = await ensureLocalServer(home, launch);
-      const successor = owner.identity;
-      await expect(exit()).rejects.toThrow("Server instance changed");
-      expect((await readDiscovery(home))?.instanceId).toBe(successor.instanceId);
-      const absent = join(root, "never-started");
-      await expect(
-        runConnectionCommand(
-          {
-            type: "desktop.exit",
-            target: { host, runtime: { ...runtime, home: absent } },
-            identity: { ...identity, home: absent },
-          },
-          "",
-          { env },
-        ),
-      ).rejects.toThrow();
-      expect(await readDiscovery(absent)).toBeNull();
-      await expect(stat(join(absent, "store.db"))).rejects.toMatchObject({ code: "ENOENT" });
-      expect((await readFile(marker, "utf8")).trim().split("\n")).toEqual([
-        "--desktop-bridge",
-        ...Array<string>(5).fill("--attach-only"),
-      ]);
-      expect((await stat(join(home, "store.db"))).isFile()).toBe(true);
     } finally {
-      owner?.close();
       const discovery = await readDiscovery(home);
       if (discovery) await stopServer(discovery);
+      owner?.close();
       await rm(root, { recursive: true, force: true });
     }
   },

@@ -60,6 +60,27 @@ it("retains customized host deadlines when another setting changes", async () =>
   expect((await client.peer.request(appSettingsRequest, {})).settings.timeouts).toEqual(timeouts);
 });
 
+it("uses the committed keep-alive policy when the last connection leaves during a save", async () => {
+  const { server, client } = await fixture();
+  await client.peer.request(appSettingsUpdateRequest, { keepServerRunning: true });
+  let started!: () => void;
+  const writing = new Promise<void>((resolve) => (started = resolve));
+  let commit!: () => void;
+  const gate = new Promise<void>((resolve) => (commit = resolve));
+  const save = config.updateGlobalSettings;
+  vi.spyOn(config, "updateGlobalSettings").mockImplementationOnce(async (home, change) => {
+    started();
+    await gate;
+    await save(home, change);
+  });
+  const saving = client.peer.request(appSettingsUpdateRequest, { keepServerRunning: false });
+  await writing;
+  const policy = server.keepAlive();
+  commit();
+  await saving;
+  expect(await policy).toBe(false);
+});
+
 it("shares flat host settings across clients/reconnects while isolating captured homes", async () => {
   const first = await fixture();
   const secondClient = await connect(first.server);

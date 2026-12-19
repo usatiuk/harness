@@ -13,7 +13,7 @@ cannot express.
 
 ## Connection
 
-`initialize` is the first application request and requires protocol version `19`. It exchanges
+`initialize` is the first application request and requires protocol version `26`. It exchanges
 peer identity and supported `{id, version}` plugin contracts. JSON-RPC request
 IDs may be strings or integers and are scoped to the requester, so both peers may
 use the same ID concurrently. Batches are unsupported.
@@ -45,10 +45,12 @@ configuration for aliases, keys, ports, and host verification. Workspace paths
 and other inputs remain JSON-RPC parameters. The server has the authority of the
 selected OS user.
 
-`harness server --background` runs the shared owner without a client transport.
+`harness server --background` starts the shared owner and disconnects.
 `harness server --bridge` ensures that owner is ready and relays stdio into its
-authenticated local socket or named pipe. Closing the bridge removes that connection;
-the owner continues with zero clients. `--stdio` owns an isolated composition
+authenticated local socket or named pipe. Closing the bridge removes that connection.
+The last authenticated disconnect starts orderly shutdown, including cancellation
+of running work, unless the host enables `desktop.keepServerRunning`.
+There is no reconnect grace period. `--stdio` owns an isolated composition
 and disposes it on EOF.
 
 Discovery lives under the canonical Harness home's user-private `.running-server`
@@ -62,9 +64,9 @@ named pipe with current-user permissions and remote clients rejected. There is n
 local TCP listener or fallback. SQLite exclusive ownership arbitrates simultaneous starts.
 
 Before application initialization, management version `1` exposes
-`management.inspect`, `management.stop`, and `management.release`. Inspection
+`management.inspect` and `management.stop`. Inspection
 returns the management and product versions together with the server identity,
-including its application protocol version. Stop/release require the inspected
+including its application protocol version. Stop requires the inspected
 instance ID. This lets a client inspect or stop a protocol-incompatible owner
 without pretending application initialization succeeded. Management and ordinary
 RPC use the same authenticated local connection.
@@ -73,10 +75,9 @@ After initialization, `server.info` returns the canonical home, stable server ID
 per-process instance ID, PID, platform, management/product/protocol versions and build ID.
 `server.stop` returns acceptance and then drains the shared composition and closes
 its clients. Acceptance does not mean drainage is finished; the control adapter
-waits for connection closure. `server.release` atomically accepts shutdown only
-when its authenticated control connection is the sole remaining client, then
-closes admission. Desktop uses it for the remembered Local stop-on-exit policy.
-If another client remains, it leaves the owner running. These owner controls are provided by background
+waits for connection closure. Version 26 removes `server.release` and the
+associated `management.release` control. Clients simply disconnect. Explicit
+Stop is independent of keep-alive. Owner controls are provided by background
 servers, not isolated in-process compositions.
 
 ## Conversations and attachment

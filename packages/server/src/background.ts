@@ -3,7 +3,7 @@ import type { Socket } from "node:net";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { defaultHome, readGlobalSettings } from "@harness/config";
+import { defaultHome } from "@harness/config";
 import { HARNESS_PROTOCOL_VERSION } from "@harness/protocol";
 import { BUILD_IDENTITY } from "@harness/release";
 import { ResponseError, ErrorCodes } from "vscode-jsonrpc";
@@ -12,10 +12,8 @@ import {
   serverIdentitySchema,
   serverInfoRequest,
   serverStopRequest,
-  serverReleaseRequest,
   managementInspectRequest,
   managementStopRequest,
-  managementReleaseRequest,
 } from "@harness/connections";
 import {
   authenticateSocket,
@@ -38,7 +36,8 @@ export async function runBackgroundServer(
   process.env["HARNESS_HOME"] = home;
   let composition: ServerComposition | undefined;
   const startup = new AbortController();
-  const sockets = new Map<Socket, { transport: NdjsonTransport | null; relinquished: boolean }>();
+  const sockets = new Map<Socket, NdjsonTransport | null>();
+  let firstClient: NodeJS.Timeout | undefined;
   let stopping = false;
   let listenerFailure: Error | undefined;
   let stop!: () => void;
@@ -47,6 +46,7 @@ export async function runBackgroundServer(
   });
   let listener: LocalListener | undefined;
   const fail = (error: Error) => {
+    stopping = true;
     listenerFailure = error;
     console.error(JSON.stringify({ event: "server.listener.failed", message: error.message }));
     stop();
@@ -64,6 +64,20 @@ export async function runBackgroundServer(
       ...(progress ? { progress } : {}),
     });
     const owner = composition;
+    // Only authenticated peers own the server. Once the last one leaves,
+    // resolve the host policy before admitting another client.
+    let disconnect: Promise<void> | undefined;
+    const lastClientLeft = () => {
+      if (stopping || [...sockets.values()].some(Boolean)) return;
+      disconnect = owner.keepAlive().then(
+        (keep) => {
+          if (keep) return;
+          stopping = true;
+          stop();
+        },
+        () => fail(new Error("Cannot read host settings on last client disconnect")),
+      );
+    };
     const directory = await privateRuntimeDirectory(home);
     const serverDirectory = join(home, "server");
     await mkdir(serverDirectory, { recursive: true, mode: 0o700 });
@@ -102,38 +116,29 @@ export async function runBackgroundServer(
           socket.destroy();
           return;
         }
-        const state = { transport: null as NdjsonTransport | null, relinquished: false };
-        sockets.set(socket, state);
-        socket.once("close", () => sockets.delete(socket));
+        sockets.set(socket, null);
+        socket.once("close", () => {
+          const admitted = sockets.get(socket);
+          sockets.delete(socket);
+          if (admitted) lastClientLeft();
+        });
         // Authentication failures are classified external failures, before any RPC admission.
         void authenticateSocket(socket).then(
-          (supplied) => {
+          async (supplied) => {
             const actual = Buffer.from(supplied);
-            if (
-              stopping ||
-              actual.length !== expected.length ||
-              !timingSafeEqual(actual, expected)
-            ) {
+            if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
               socket.destroy();
               return;
             }
+            if (disconnect) await disconnect;
+            // Shutdown closes pending peers after withdrawing discovery.
+            if (stopping || socket.destroyed) return;
             try {
+              clearTimeout(firstClient);
               socket.write(identityFrame);
               const transport = createNdjsonTransport(socket, socket);
               const session = owner.connect(transport.connection);
-              state.transport = transport;
-              const release = async () => {
-                const keepRunning =
-                  (await readGlobalSettings(home)).desktop?.keepServerRunning ?? false;
-                // Release explicitly surrenders this connection, including when other
-                // consumers defer stop. Concurrent disposable controls are not observers.
-                state.relinquished = true;
-                if (keepRunning || [...sockets.values()].some((peer) => !peer.relinquished))
-                  return { stopping: false };
-                stopping = true;
-                setImmediate(stop);
-                return { stopping: true };
-              };
+              sockets.set(socket, transport);
               // This small management surface is independent of application
               // initialization, including an incompatible application handshake.
               const inspect = managementInspectRequest;
@@ -158,22 +163,13 @@ export async function runBackgroundServer(
                 setImmediate(stop);
                 return { accepted: true as const };
               });
-              transport.connection.onRequest(managementReleaseRequest.method, (raw: unknown) => {
-                const params = managementReleaseRequest.params.safeParse(raw);
-                if (!params.success || params.data.instanceId !== identity.instanceId)
-                  return new ResponseError(
-                    ErrorCodes.InvalidParams,
-                    "Server instance changed; reconnect before releasing it",
-                  );
-                return release();
-              });
               session.onRequest(serverInfoRequest, () => identity);
               session.onRequest(serverStopRequest, () => {
                 // Shutdown cannot await the request that admitted it. Return acceptance first.
+                stopping = true;
                 setImmediate(stop);
                 return { accepted: true as const };
               });
-              session.onRequest(serverReleaseRequest, release);
             } catch (error) {
               socket.destroy();
               fail(
@@ -197,6 +193,9 @@ export async function runBackgroundServer(
     // reader of that old file, even though unlink preserves the reader's handle.
     await rm(published, { force: true });
     await replaceJson(published, { ...identity, endpoint: listener.endpoint });
+    // A launcher can die before attaching. Bound only this initial handoff,
+    // never a disconnect after an authenticated client has arrived.
+    firstClient = setTimeout(lastClientLeft, 5_000);
     onReady?.();
     await stopped;
     if (listenerFailure !== undefined) throw listenerFailure;
@@ -204,6 +203,7 @@ export async function runBackgroundServer(
     if (!startup.signal.aborted || error !== startup.signal.reason) throw error;
   } finally {
     stopping = true;
+    clearTimeout(firstClient);
     process.off("SIGINT", signal);
     process.off("SIGTERM", signal);
     // Remove our record while SQLite is still exclusively held. A successor cannot
@@ -212,19 +212,16 @@ export async function runBackgroundServer(
     try {
       if (published !== undefined) await rm(published, { force: true });
     } finally {
+      for (const [socket, connection] of sockets) if (!connection) socket.destroy();
       try {
         await composition?.close();
         // Peer closure schedules each writer's end behind accepted RPC responses.
         // Destroying the socket first can discard the Stop acknowledgement.
         const drainage = AbortSignal.timeout(20_000);
         await Promise.all(
-          [...sockets].map(async ([socket, { transport: connection }]) => {
-            if (connection === null) {
-              socket.destroy();
-              return;
-            }
+          [...sockets.values()].map(async (connection) => {
             try {
-              await connection.drain(drainage);
+              await connection?.drain(drainage);
             } catch (error) {
               const code = (error as NodeJS.ErrnoException).code;
               // A peer may leave while its output is draining; its RPC transport

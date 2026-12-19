@@ -104,20 +104,27 @@ it.each(["stop", "remove"] as const)(
     await environment.release(owner);
   },
 );
-it("rejects late acquisitions and stale views after terminal server close", async () => {
+it("blocks queued and late starts before server shutdown stops running containers", async () => {
   const pool = new DockerEnvironmentPool();
   const owner = { emit: () => {} };
-  const acquiring = pool.acquire("/work", dockerSandboxConfigSchema.parse({}), owner);
-  await pool.close();
-  await expect(acquiring).rejects.toThrow("closing");
-  expect(pool.list()).toHaveLength(0);
-  const another = new DockerEnvironmentPool();
-  const environment = await another.acquire("/work", dockerSandboxConfigSchema.parse({}), owner);
+  const config = dockerSandboxConfigSchema.parse({});
+  const environment = await pool.acquire("/work", config, owner);
   await environment.start();
-  await another.close();
+  const acquiring = pool.acquire("/other", config, owner);
+  const queued = environment.start();
+  pool.beginShutdown();
+  await Promise.all([
+    expect(acquiring).rejects.toThrow("closing"),
+    expect(queued).rejects.toThrow("cancelled"),
+  ]);
+  expect(pool.list()).toHaveLength(1);
   await expect(environment.start()).rejects.toThrow("closed");
+  await expect(environment.ready()).rejects.toThrow("closed");
   await expect(environment.rebuild()).rejects.toThrow("closed");
+  expect(state.stop).not.toHaveBeenCalled();
   await environment.release(owner);
+  await pool.close();
+  expect(state.stop).toHaveBeenCalledOnce();
 });
 
 it("does not skip a later Stop after Remove and a queued reopen", async () => {

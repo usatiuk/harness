@@ -67,6 +67,9 @@ export async function readDiscovery(home: string): Promise<ServerDiscovery | nul
 
 export const createServerToken = (): string => randomBytes(32).toString("hex");
 
+/** An owner can retire between discovery and the first authenticated frame. */
+export class AuthenticationClosed extends Error {}
+
 /** A tiny bounded preamble authenticates before a socket is admitted to RPC. */
 export async function authenticateSocket(socket: Socket, sendToken?: string): Promise<string> {
   socket.setTimeout(0);
@@ -85,7 +88,7 @@ export async function authenticateSocket(socket: Socket, sendToken?: string): Pr
         else resolveLine(value!);
       };
       const fail = (error: Error) => finish(error);
-      const closed = () => finish(new Error("Server closed during authentication"));
+      const closed = () => finish(new AuthenticationClosed("Server closed during authentication"));
       const data = (chunk: Buffer) => {
         bytes = Buffer.concat([bytes, chunk]);
         const newline = bytes.indexOf(0x0a);

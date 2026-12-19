@@ -2306,27 +2306,31 @@ multiple observers/homes/reconnects, atomic failures, existing permission modes,
 new-file 0600, nonregular/symlink rejection and operation drainage. API-driven
 service tests check appended instruction changes across open conversations and reload. The Mistral transport fixture compares serialized prefixes across tool results, an edited instruction file, and SQLite reopen.
 
-Real background sockets verify overlapping explicit releases, a newly admitted
-client during the settings read, persisted policy changes without restart,
-surviving observers, failed/stale controls, public/management parity and explicit
-Stop independence. Ordinary close never triggers a later shutdown. Raw control
-EOF tests use real NDJSON queueing: in-process immediate-close ordering does not
-model management transport response drainage.
+The [last-client lifecycle](plans/cross-cutting/2026-12-19-desktop-close-and-server-lifetime.md)
+supersedes explicit release tests. Real sockets exercise settings changes,
+pending authentication, surviving clients, interruption during approval,
+queued input on SQLite reopen and explicit Stop with keep-alive. Process cases
+cover abandoned startup, bridge EOF, real database contention and immediate
+reopen. Check desktop and server exit separately: discovery can disappear
+while the server still holds SQLite. Never issue Stop as teardown after a
+test has already triggered last-disconnect shutdown.
 
-The existing Docker/OpenSSH suite now also checks keep=true, live-observer
-protection, keep=false last-client release and attach-only missing-owner failure
+The Docker/OpenSSH suite checks keep-alive, live-observer protection,
+last-client disconnect and attach-only missing-owner failure
 without replacement startup. It uses only an owned disposable container and
 loopback SSH with temporary key/config/home; no saved hosts. The source bridge
 reporting/stale-instance regression separately substitutes only SSH execution;
 it is not claimed as real SSH proof.
 
-Full integrated source checks pass **2,134 / 46 skips** and Chromium **184/184**.
-Native headless tests cover retained/coalesced owner obligations and physical
-bridge drainage; Windows/real-WSL GUI specifications are updated but were not
-executed locally. Earlier remote-survival GUI fixtures now explicitly opt in to
-keep-running, because the default applies to remote desktop exit too. Source
-Rust checks and remote controls do not claim complete AppImage or Windows GUI
-qualification.
+Windows native cases exercise real GUI-only force-kill (not process tree kill),
+normal close with a suspended owner, another surviving desktop, background
+PowerShell work and rapid reopen. A suspended owned bridge lets the native test
+observe window disappearance before the GUI process exits. Remote-survival GUI
+and TUI fixtures opt in to keep-alive and require explicit shell approval. In
+the WSL desktop test, inspect the shell in the command group after reattachment:
+the last work group can contain only timing, and eval has its own output.
+Source checks and Windows tests do not establish remote transport
+loss detection times or macOS/Linux native behavior.
 
 An ephemeral GTK/Xvfb probe runs the actual production-built Composer using both
 system WebKitGTK **2.52.6** and the authenticated 0.9.0 AppImage's WebKit/JSC

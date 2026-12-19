@@ -8,7 +8,13 @@ import {
   stopServer,
   type HostConnection,
 } from "./connect.ts";
-import { canonicalHome, privateRuntimeDirectory, readDiscovery } from "./local.ts";
+import {
+  AuthenticationClosed,
+  canonicalHome,
+  privateRuntimeDirectory,
+  readDiscovery,
+} from "./local.ts";
+import { readServerSelection } from "./selection.ts";
 
 // Control the failing local socket edge; successful ownership/authentication stays real.
 const edge = vi.hoisted(() => ({ failure: undefined as Error | undefined, resets: 0 }));
@@ -42,9 +48,9 @@ beforeEach(async () => {
 afterEach(async () => {
   edge.failure = undefined;
   edge.resets = 0;
-  for (const peer of peers.splice(0)) peer.close();
   const identity = await readDiscovery(home);
   if (identity) await stopServer(identity);
+  for (const peer of peers.splice(0)) peer.close();
   await rm(root, { recursive: true, force: true });
 });
 
@@ -137,4 +143,33 @@ it("attach-only surfaces a reset without launching or replacing the owner", asyn
   edge.failure = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
   await expect(attachLocalServer(home)).rejects.toMatchObject({ code: "ECONNRESET" });
   expect((await readDiscovery(home))?.instanceId).toBe(first.identity.instanceId);
+}, 30000);
+
+it("does not advance selection when a live owner rejects authentication", async () => {
+  const selection = "0.1.0-linux-x64-glibc";
+  const first = await ensureLocalServer(home, { ...ownerLaunch(), selection });
+  peers.push(first);
+  const rejected = new AuthenticationClosed("Admission rejected");
+  edge.failure = rejected;
+  await expect(
+    ensureLocalServer(home, { ...ownerLaunch(), selection: "99.0.0-linux-x64-glibc" }),
+  ).rejects.toBe(rejected);
+  expect((await readServerSelection(home))?.directory).toBe(selection);
+  expect((await readDiscovery(home))?.instanceId).toBe(first.identity.instanceId);
+}, 30000);
+
+it("still upgrades an older idle owner after a transient discovery reset", async () => {
+  const first = await ensureLocalServer(home, {
+    ...ownerLaunch(),
+    selection: "0.1.0-linux-x64-glibc",
+  });
+  peers.push(first);
+  edge.failure = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
+  const upgraded = await ensureLocalServer(home, {
+    ...ownerLaunch(),
+    selection: "99.0.0-linux-x64-glibc",
+  });
+  peers.push(upgraded);
+  expect(upgraded.identity.instanceId).not.toBe(first.identity.instanceId);
+  expect(upgraded.identity.serverId).toBe(first.identity.serverId);
 }, 30000);

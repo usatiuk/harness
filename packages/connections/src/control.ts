@@ -1,7 +1,6 @@
 import type { RpcConnection } from "@harness/client";
 import {
   managementInspectRequest,
-  managementReleaseRequest,
   managementStopRequest,
   type ServerIdentity,
 } from "./contracts.ts";
@@ -10,9 +9,10 @@ import {
 export async function stopConnection(
   connection: RpcConnection,
   expected: ServerIdentity,
-  ifAlone = false,
+  signal?: AbortSignal,
   ifIdle = false,
 ): Promise<void> {
+  signal?.throwIfAborted();
   connection.listen();
   let markClosed!: () => void;
   const closed = new Promise<void>((resolve) => {
@@ -25,7 +25,11 @@ export async function stopConnection(
     connection.dispose();
   });
   let timer!: ReturnType<typeof setTimeout>;
+  let cancel!: () => void;
   const deadline = new Promise<never>((_resolve, reject) => {
+    cancel = () =>
+      reject(signal?.reason instanceof Error ? signal.reason : new Error("Stop cancelled"));
+    signal?.addEventListener("abort", cancel, { once: true });
     timer = setTimeout(
       () => reject(new Error("Server shutdown did not finish within 20 seconds")),
       20_000,
@@ -38,6 +42,7 @@ export async function stopConnection(
         const identity = managementInspectRequest.result.parse(
           await connection.sendRequest(managementInspectRequest.method, {}),
         );
+        signal?.throwIfAborted();
         if (
           identity.instanceId !== expected.instanceId ||
           identity.serverId !== expected.serverId ||
@@ -45,28 +50,22 @@ export async function stopConnection(
         )
           throw new Error("Server instance changed; reconnect before stopping it");
         const params = { instanceId: identity.instanceId };
-        if (ifAlone) {
-          const result = managementReleaseRequest.result.parse(
-            await connection.sendRequest(managementReleaseRequest.method, params),
+        const result = managementStopRequest.result.parse(
+          await connection.sendRequest(
+            managementStopRequest.method,
+            ifIdle ? { ...params, ifIdle: true } : params,
+          ),
+        );
+        if (!result.accepted)
+          throw new Error(
+            "Server upgrade is pending: finish or stop the active work, then reconnect",
           );
-          if (!result.stopping) return;
-        } else {
-          const result = managementStopRequest.result.parse(
-            await connection.sendRequest(
-              managementStopRequest.method,
-              ifIdle ? { ...params, ifIdle: true } : params,
-            ),
-          );
-          if (!result.accepted)
-            throw new Error(
-              "Server upgrade is pending: finish or stop the active work, then reconnect",
-            );
-        }
         await closed;
       })(),
     ]);
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", cancel);
     observer.dispose();
   }
 }

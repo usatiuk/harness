@@ -7,7 +7,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "protocolVersion": { "type": "number", "const": 25 },
+        "protocolVersion": { "type": "number", "const": 26 },
         "client": {
           "type": "object",
           "properties": {
@@ -37,7 +37,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "protocolVersion": { "type": "number", "const": 25 },
+        "protocolVersion": { "type": "number", "const": 26 },
         "server": {
           "type": "object",
           "properties": {
@@ -6017,19 +6017,6 @@
       "required": ["accepted"],
       "additionalProperties": false
     },
-    "server_release_params": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {},
-      "additionalProperties": false
-    },
-    "server_release_result": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": { "stopping": { "type": "boolean" } },
-      "required": ["stopping"],
-      "additionalProperties": false
-    },
     "management_inspect_params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -6094,26 +6081,6 @@
       "type": "object",
       "properties": { "accepted": { "type": "boolean" } },
       "required": ["accepted"],
-      "additionalProperties": false
-    },
-    "management_release_params": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "instanceId": {
-          "type": "string",
-          "format": "uuid",
-          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-        }
-      },
-      "required": ["instanceId"],
-      "additionalProperties": false
-    },
-    "management_release_result": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": { "stopping": { "type": "boolean" } },
-      "required": ["stopping"],
       "additionalProperties": false
     },
     "plugin_approval_decide_params": {
@@ -8261,13 +8228,6 @@
       "result": { "$ref": "#/$defs/server_stop_result" }
     },
     {
-      "method": "server.release",
-      "kind": "request",
-      "direction": "client-to-server",
-      "params": { "$ref": "#/$defs/server_release_params" },
-      "result": { "$ref": "#/$defs/server_release_result" }
-    },
-    {
       "method": "management.inspect",
       "kind": "request",
       "direction": "client-to-server",
@@ -8280,13 +8240,6 @@
       "direction": "client-to-server",
       "params": { "$ref": "#/$defs/management_stop_params" },
       "result": { "$ref": "#/$defs/management_stop_result" }
-    },
-    {
-      "method": "management.release",
-      "kind": "request",
-      "direction": "client-to-server",
-      "params": { "$ref": "#/$defs/management_release_params" },
-      "result": { "$ref": "#/$defs/management_release_result" }
     },
     {
       "method": "plugin.approval.decide",

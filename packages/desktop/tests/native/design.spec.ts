@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import axe from "axe-core";
 import { canonicalHome } from "@harness/connections/node";
 import { NativeApplication, stopNativeOwners } from "./application.ts";
-import { commandProvider, keepLocalServerRunning } from "./fixtures.ts";
+import { commandProvider } from "./fixtures.ts";
 import { showModelControls, manageConnections, settingsSection } from "./controls.ts";
 import { accents } from "../../src/preferences.ts";
 
@@ -16,7 +16,6 @@ test.afterEach(stopNativeOwners);
 
 async function profile(directory: string) {
   const home = await canonicalHome(join(directory, "app"));
-  await keepLocalServerRunning(home);
   await writeFile(
     join(home, "settings.json"),
     JSON.stringify({ version: 1, model: { provider: "demo", model: "demo-1" } }),

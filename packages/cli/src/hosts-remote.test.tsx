@@ -30,7 +30,12 @@ it.skipIf(!process.env.HARNESS_REMOTE_WSL || !process.env.HARNESS_REMOTE_FIXTURE
       user: null,
     };
     const q = shellQuote;
-    const settings = JSON.stringify({ version: 1, model: { provider: "demo", model: "demo-1" } });
+    const settings = JSON.stringify({
+      version: 1,
+      model: { provider: "demo", model: "demo-1" },
+      desktop: { keepServerRunning: true },
+      plugins: { approval: { tools: { bash: "ask-human", zsh: "ask-human" } } },
+    });
     await runRemote(
       remote,
       `umask 077; mkdir -p ${q(`${root}/.harness`)} ${q(`${root}/project`)}; printf '%s' ${q(settings)} > ${q(`${root}/.harness/settings.json`)}`,
@@ -83,7 +88,7 @@ it.skipIf(!process.env.HARNESS_REMOTE_WSL || !process.env.HARNESS_REMOTE_FIXTURE
       await input("tui-remote-marker");
       await vi.waitFor(() => expect(ui!.lastFrame()).toContain("tui-remote-marker"));
       await input("\r");
-      await vi.waitFor(() => expect(ui!.lastFrame()).toContain("approve bash?"), {
+      await vi.waitFor(() => expect(ui!.lastFrame()).toMatch(/approve (bash|zsh)\?/), {
         timeout: 10_000,
       });
       await input("\u0007");
@@ -91,7 +96,8 @@ it.skipIf(!process.env.HARNESS_REMOTE_WSL || !process.env.HARNESS_REMOTE_FIXTURE
       await input("\r");
       await vi.waitFor(() => expect(ui!.lastFrame()).toContain("Local · connected"));
       await input("\r");
-      await vi.waitFor(() => expect(ui!.lastFrame()).toContain("Host: Local"));
+      await vi.waitFor(() => expect(hosts.selected?.host.id).toBe("local"));
+      await vi.waitFor(() => expect(ui!.lastFrame()).toContain("type a message"));
       expect(hosts.selected!.presentation.activeId).toBe(localId);
       expect(remoteView.harness!.client.peer.ready).toBe(true);
       ui.unmount();
@@ -100,7 +106,7 @@ it.skipIf(!process.env.HARNESS_REMOTE_WSL || !process.env.HARNESS_REMOTE_FIXTURE
       fresh = new TuiHosts({}, launch);
       await fresh.initialize(undefined, remote.id);
       ui = render(<HostApp hosts={fresh} options={{ conversationId }} />);
-      await vi.waitFor(() => expect(ui!.lastFrame()).toContain("approve bash?"), {
+      await vi.waitFor(() => expect(ui!.lastFrame()).toMatch(/approve (bash|zsh)\?/), {
         timeout: 60_000,
       });
       expect(fresh.selected!.identity).toEqual(identity);

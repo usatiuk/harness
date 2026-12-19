@@ -563,7 +563,7 @@ export async function connectRemote(
       connection.dispose();
       child.stdin.destroy();
       // Discard unacknowledged delivery and terminate only our transport process.
-      // The independently launched owner retains every accepted operation.
+      // The remote server decides whether to shut down on disconnect.
       if (!ended) child.kill();
       await (alreadyEnded || child.killed ? exited.catch(() => undefined) : exited);
     },

@@ -2,12 +2,6 @@ import { createServer, type ServerResponse } from "node:http";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { SqliteStore } from "@harness/store-sqlite";
-import { updateGlobalSettings } from "@harness/config";
-
-/** Background-work scenarios opt in explicitly; fresh installations stop Local on exit. */
-export async function keepLocalServerRunning(home: string): Promise<void> {
-  await updateGlobalSettings(home, (doc) => ({ ...doc, desktop: { keepServerRunning: true } }));
-}
 
 export async function seedHistory(home: string, workspace: string) {
   const store = new SqliteStore(join(home, "store.db"));
@@ -102,7 +96,7 @@ export async function seedChildOnlyPages(home: string, workspace: string) {
 export async function commandProvider(
   home: string,
   command: string,
-  options: { reviewer?: boolean; gate?: Promise<void> } = {},
+  options: { reviewer?: boolean; gate?: Promise<void>; keepAlive?: boolean } = {},
 ) {
   const reviews: Array<{ model: string; temperature?: number }> = [];
   let invocation = 0;
@@ -187,6 +181,7 @@ export async function commandProvider(
     join(home, "settings.json"),
     JSON.stringify({
       version: 1,
+      ...(options.keepAlive ? { desktop: { keepServerRunning: true } } : {}),
       model: { provider: "fixture", model: "test-model" },
       providers: {
         fixture: {

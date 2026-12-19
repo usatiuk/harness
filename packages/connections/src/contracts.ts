@@ -97,13 +97,6 @@ export const managementStopRequest = defineRequest({
   params: z.strictObject({ instanceId: z.uuid(), ifIdle: z.boolean().default(false) }),
   result: z.strictObject({ accepted: z.boolean() }),
 });
-/** Relinquishes this disposable control socket, even when another observer prevents stop. */
-export const managementReleaseRequest = defineRequest({
-  direction: "client-to-server",
-  method: "management.release",
-  params: z.strictObject({ instanceId: z.uuid() }),
-  result: z.strictObject({ stopping: z.boolean() }),
-});
 export const serverInfoRequest = defineRequest({
   direction: "client-to-server",
   method: "server.info",
@@ -115,13 +108,6 @@ export const serverStopRequest = defineRequest({
   method: "server.stop",
   params: z.strictObject({}),
   result: z.strictObject({ accepted: z.literal(true) }),
-});
-/** Relinquishes observation irrevocably; the caller must not continue using this connection. */
-export const serverReleaseRequest = defineRequest({
-  direction: "client-to-server",
-  method: "server.release",
-  params: z.strictObject({}),
-  result: z.strictObject({ stopping: z.boolean() }),
 });
 
 export const preparedRuntimeSchema = z.strictObject({
@@ -143,11 +129,6 @@ export const connectionCommandSchema = z.union([
   z.strictObject({ type: z.literal("host.remove"), id: z.string() }),
   z.strictObject({ type: z.literal("host.select"), id: z.string() }),
   z.strictObject({ type: z.literal("wsl.list") }),
-  z.strictObject({
-    type: z.literal("desktop.exit"),
-    target: hostConnectionTargetSchema,
-    identity: serverIdentitySchema,
-  }),
   z.strictObject({ type: z.literal("runtime.prepare"), host: remoteHostSchema }),
   z.strictObject({
     type: z.literal("server.stop"),
@@ -177,7 +158,6 @@ const commandResults = {
   "wsl.list": z.array(z.string()),
   "runtime.prepare": preparedRuntimeSchema,
   "server.stop": z.null(),
-  "desktop.exit": z.null(),
 } satisfies Record<ConnectionCommand["type"], z.ZodType>;
 export type ConnectionCommandResult<C extends ConnectionCommand> = z.infer<
   (typeof commandResults)[C["type"]]

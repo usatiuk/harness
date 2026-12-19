@@ -1,5 +1,11 @@
 # Harness plan
 
+[Desktop close and unattended servers](docs/plans/cross-cutting/2026-12-19-desktop-close-and-server-lifetime.md)
+is complete. The window closes before helper cleanup. Across Local, WSL and
+SSH, the last client disconnect interrupts work and shuts down the server
+unless the host has keep-alive enabled. Verified on Windows with WebView2,
+Ubuntu WSL and Docker/OpenSSH.
+
 [Runtime refresh and cleanup](docs/plans/cross-cutting/2026-12-18-runtime-refresh-and-cleanup.md)
 tracks the Node 26 LTS refresh and desktop cleanup of old local releases and runtimes.
 

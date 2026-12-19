@@ -6,10 +6,10 @@ import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { remoteProcessFixture } from "@harness/testkit";
 import { canonicalHome, readDiscovery, discoverySchema } from "@harness/connections/local";
-import { stopServer, runRemote, shellQuote } from "@harness/connections/node";
+import { runRemote, shellQuote } from "@harness/connections/node";
 import { clientConfigSchema, type Host } from "@harness/connections";
 import { httpFixture } from "../../../mcp/src/testing-fixture.ts";
-import { NativeApplication } from "./application.ts";
+import { NativeApplication, stopNativeOwners } from "./application.ts";
 import {
   expandWorkGroup,
   manageConnections,
@@ -19,6 +19,8 @@ import {
 } from "./controls.ts";
 
 test.skip(process.platform !== "win32", "Native CDP requires Windows WebView2");
+test.afterEach(stopNativeOwners);
+
 test("cold startup reports real MCP work, stable controls and retained timings", async ({}, info) => {
   test.setTimeout(120_000);
   const home = await canonicalHome(info.outputPath("home"));
@@ -73,7 +75,7 @@ test("cold startup reports real MCP work, stable controls and retained timings",
   }
 });
 
-test("packaged Local starts outside the checkout and reuses its standalone cache", async ({}, info) => {
+test("packaged Local starts a fresh owner on immediate reopen using its standalone cache", async ({}, info) => {
   const directory = await mkdtemp(join(tmpdir(), "harness-native-isolated-"));
   const home = await canonicalHome(join(directory, "home"));
   await writeFile(
@@ -88,40 +90,32 @@ test("packaged Local starts outside the checkout and reuses its standalone cache
       home,
       directory,
     );
-    await expect.poll(() => readDiscovery(home), { timeout: 60_000 }).not.toBeNull();
-    await expect(app.page.getByRole("heading", { name: "New conversation" })).toBeVisible();
-    await app.page.getByRole("link", { name: "Settings", exact: true }).click();
-    await settingsSection(app.page, "Application");
-    await expect(
-      app.page.getByLabel("Keep this server running after desktop exit"),
-    ).not.toBeChecked();
-    await app.page.goBack();
+    await app.waitForNewConversation();
     const first = await readDiscovery(home);
     if (!first) throw new Error("Missing standalone owner discovery");
     expect(app.errors).toEqual([]);
     await app.close();
-    await expect.poll(() => NativeApplication.processExists(first.pid)).toBe(false);
-    expect(await readDiscovery(home)).toBeNull();
+    // Reopen without waiting for the old owner to exit or release SQLite.
     app = await NativeApplication.launch(
       info.outputPath("reopened-profile"),
       info.outputPath("reopened"),
       home,
       directory,
     );
-    await expect.poll(() => readDiscovery(home), { timeout: 60_000 }).not.toBeNull();
-    await expect(app.page.getByRole("heading", { name: "New conversation" })).toBeVisible();
+    await app.waitForNewConversation();
     const second = await readDiscovery(home);
     if (!second) throw new Error("Missing restarted standalone owner discovery");
     expect(second.buildId).toBe(first.buildId);
+    expect(second.serverId).toBe(first.serverId);
     expect(second.instanceId).not.toBe(first.instanceId);
+    await expect.poll(() => NativeApplication.processExists(first.pid)).toBe(false);
     expect(app.errors).toEqual([]);
+    await app.close();
+    await expect.poll(() => NativeApplication.processExists(second.pid)).toBe(false);
+    expect(await readDiscovery(home)).toBeNull();
   } finally {
     await app?.close();
-    const owner = await readDiscovery(home);
-    if (owner) {
-      await stopServer(owner);
-      await expect.poll(() => NativeApplication.processExists(owner.pid)).toBe(false);
-    }
+    await stopNativeOwners();
     await rm(directory, { recursive: true, force: true });
   }
 });
@@ -136,13 +130,14 @@ test("host switcher starts with Local and connection editing survives a disconne
   const app = await NativeApplication.launch(profile, info.outputPath("application"), home);
   try {
     const page = app.page;
-    await expect(page.getByRole("heading", { name: "New conversation" })).toBeVisible();
+    await app.waitForNewConversation();
     await expect(
       page.getByRole("button", { name: "Switch host: Local", exact: true }),
     ).toBeVisible();
     await page.getByRole("link", { name: "Settings", exact: true }).click();
     await settingsSection(page, "Application");
-    const keepRunning = page.getByLabel("Keep this server running after desktop exit");
+    const keepRunning = page.getByRole("checkbox", { name: /Keep this server running/u });
+    await expect(keepRunning).not.toBeChecked();
     await keepRunning.click();
     await expect
       .poll(async (): Promise<unknown> =>
@@ -151,7 +146,10 @@ test("host switcher starts with Local and connection editing survives a disconne
       .toMatchObject({ desktop: { keepServerRunning: true } });
     await expect(keepRunning).toBeChecked();
     await expect(keepRunning).toBeEnabled();
-    await page.goBack();
+    const owner = await readDiscovery(home);
+    if (!owner) throw new Error("Missing owner discovery");
+    await page.getByRole("link", { name: "New conversation", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "New conversation" })).toBeVisible();
     await manageConnections(page);
     const dialog = page.getByRole("dialog", { name: "Connections" });
     await dialog.getByRole("button", { name: "Add SSH" }).click();
@@ -180,19 +178,16 @@ test("host switcher starts with Local and connection editing survives a disconne
     await dialog.getByRole("button", { name: "Done", exact: true }).click();
     await page.getByRole("button", { name: "Reconnect", exact: true }).click();
     await expect(page.getByRole("heading", { name: "New conversation" })).toBeVisible();
-    const owner = await readDiscovery(home);
-    if (!owner) throw new Error("Missing owner discovery");
+    expect((await readDiscovery(home))?.instanceId).toBe(owner.instanceId);
     await app.close();
     expect(await NativeApplication.processExists(owner.pid)).toBe(true);
     expect(app.errors).toEqual([]);
   } finally {
     await app.close();
-    const owner = await readDiscovery(home);
-    if (owner) await stopServer(owner);
   }
 });
 
-test("stop-on-exit keeps another client alive and stops only the last local owner", async ({}, info) => {
+test("killing one desktop preserves the other client until its last disconnect", async ({}, info) => {
   const profile = info.outputPath("first-profile");
   const home = await canonicalHome(join(profile, "app"));
   await writeFile(
@@ -202,7 +197,7 @@ test("stop-on-exit keeps another client alive and stops only the last local owne
   const first = await NativeApplication.launch(profile, info.outputPath("first"), home);
   let second: NativeApplication | undefined;
   try {
-    await expect(first.page.getByRole("heading", { name: "New conversation" })).toBeVisible();
+    await first.waitForNewConversation();
     const identity = await readDiscovery(home);
     if (!identity) throw new Error("Missing owner");
     second = await NativeApplication.launch(
@@ -210,29 +205,21 @@ test("stop-on-exit keeps another client alive and stops only the last local owne
       info.outputPath("second"),
       home,
     );
-    await expect(second.page.getByRole("heading", { name: "New conversation" })).toBeVisible();
-    await first.page.getByRole("link", { name: "Settings", exact: true }).click();
-    await settingsSection(first.page, "Application");
-    await expect(
-      first.page.getByLabel("Keep this server running after desktop exit"),
-    ).not.toBeChecked();
-    await expect(
-      first.page.getByLabel("Keep this server running after desktop exit"),
-    ).toBeEnabled();
-    await first.page.goBack();
-    await first.close();
+    await second.waitForNewConversation();
+    await first.kill();
     expect(await NativeApplication.processExists(identity.pid)).toBe(true);
     expect((await readDiscovery(home))?.instanceId).toBe(identity.instanceId);
-    await second.page.getByRole("link", { name: "New conversation", exact: true }).first().click();
-    await expect(second.page.getByRole("heading", { name: "New conversation" })).toBeVisible();
+    await second.page.getByRole("link", { name: "Settings", exact: true }).click();
+    await settingsSection(second.page, "Application");
+    await expect(
+      second.page.getByRole("checkbox", { name: /Keep this server running/u }),
+    ).toBeEnabled();
     await second.close();
-    expect(await NativeApplication.processExists(identity.pid)).toBe(false);
+    await expect.poll(() => NativeApplication.processExists(identity.pid)).toBe(false);
     expect(await readDiscovery(home)).toBeNull();
   } finally {
-    await first.close();
+    await first.kill();
     await second?.close();
-    const owner = await readDiscovery(home);
-    if (owner) await stopServer(owner);
   }
 });
 
@@ -245,15 +232,7 @@ test("stop-on-exit closes a native bridge before its RPC initialization", async 
   );
   const app = await NativeApplication.launch(profile, info.outputPath("application"), home);
   try {
-    await expect.poll(() => readDiscovery(home), { timeout: 60_000 }).not.toBeNull();
-    await expect(app.page.getByRole("heading", { name: "New conversation" })).toBeVisible();
-    await app.page.getByRole("link", { name: "Settings", exact: true }).click();
-    await settingsSection(app.page, "Application");
-    await expect(
-      app.page.getByLabel("Keep this server running after desktop exit"),
-    ).not.toBeChecked();
-    await expect(app.page.getByLabel("Keep this server running after desktop exit")).toBeEnabled();
-    await app.page.goBack();
+    await app.waitForNewConversation();
     await app.page.evaluate(async () => {
       const api = (
         window as unknown as {
@@ -273,12 +252,10 @@ test("stop-on-exit closes a native bridge before its RPC initialization", async 
     await expect.poll(() => readDiscovery(home)).not.toBeNull();
     const owner = (await readDiscovery(home))!;
     await app.close();
-    expect(await NativeApplication.processExists(owner.pid)).toBe(false);
+    await expect.poll(() => NativeApplication.processExists(owner.pid)).toBe(false);
     expect(await readDiscovery(home)).toBeNull();
   } finally {
     await app.close();
-    const owner = await readDiscovery(home);
-    if (owner) await stopServer(owner);
   }
 });
 
@@ -374,8 +351,6 @@ test("desktop cancels a stalled real WSL provisioning process and keeps Local us
     expect((await readDiscovery(home))?.instanceId).toBe(owner.instanceId);
   } finally {
     await app?.close();
-    const owner = await readDiscovery(home);
-    if (owner) await stopServer(owner);
     // Stop only the isolated process edge's recorded fixture PID.
     await runRemote(
       host,
@@ -402,6 +377,7 @@ test("a real WSL conversation keeps its approval across host switching and deskt
     version: 1,
     model: { provider: "demo", model: "demo-1" },
     desktop: { keepServerRunning: true },
+    plugins: { approval: { tools: { bash: "ask-human", zsh: "ask-human" } } },
   });
   await runRemote(
     host,
@@ -427,7 +403,7 @@ test("a real WSL conversation keeps its approval across host switching and deskt
   try {
     app = await NativeApplication.launch(profile, info.outputPath("first"), home, profile, env);
     const page = app.page;
-    await expect(page.getByRole("heading", { name: "New conversation" })).toBeVisible();
+    await app.waitForNewConversation();
     await manageConnections(page);
     const dialog = page.getByRole("dialog", { name: "Connections" });
     await dialog.getByRole("button", { name: "Add WSL" }).click();
@@ -453,7 +429,7 @@ test("a real WSL conversation keeps its approval across host switching and deskt
     await page.getByRole("textbox", { name: "Message", exact: true }).fill("remote-work-marker");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByRole("region", { name: "Approval request" })).toContainText(
-      "Allow bash?",
+      /Allow (bash|zsh)\?/,
     );
     const conversationUrl = page.url();
     await page.getByRole("textbox", { name: "Message", exact: true }).fill("remote draft");
@@ -482,14 +458,17 @@ test("a real WSL conversation keeps its approval across host switching and deskt
     await app.page.getByRole("button", { name: "Allow", exact: true }).click();
     await expect(app.page.getByTestId("assistant-message")).toContainText("Done");
     await expect(app.page.getByRole("button", { name: "Send", exact: true })).toBeVisible();
-    await expandWorkGroup(app.page.locator(".tool-group-container").last());
-    await app.page.getByTestId("tool-call").locator("summary").click();
-    await expect(app.page.getByTestId("tool-output")).toContainText("remote-work-marker");
+    const command = app.page.locator(".tool-group-container", { hasText: /ran 1 command/i });
+    await expandWorkGroup(command);
+    const shell = command.getByTestId("tool-call").filter({
+      has: app.page.locator("summary strong", { hasText: /^(bash|zsh)$/ }),
+    });
+    await expect(shell).toBeVisible();
+    await shell.locator("summary").click();
+    await expect(shell.getByTestId("tool-output")).toContainText("remote-work-marker");
     expect(app.errors).toEqual([]);
   } finally {
     await app?.close();
-    const local = await readDiscovery(home);
-    if (local) await stopServer(local);
     const current = await owner();
     if (current) {
       // Stop only the owner whose process environment names this unique fixture.

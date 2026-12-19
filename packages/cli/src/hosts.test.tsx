@@ -11,7 +11,6 @@ import { act, useEffect, useState } from "react";
 import { Select } from "@inkjs/ui";
 import { Text } from "ink";
 import { canonicalHome, readDiscovery } from "@harness/connections/local";
-import { stopServer } from "@harness/connections/node";
 import { serverInfoRequest } from "@harness/connections";
 import { TuiHosts } from "./hosts.ts";
 import { HostApp } from "./host-app.tsx";
@@ -190,10 +189,12 @@ it("edits kernel defaults through selected-host Settings", async () => {
   }
 }, 30000);
 afterEach(async () => {
+  const owners = await Promise.all(roots.map(readDiscovery));
   await Promise.all(clients.splice(0).map((client) => client.close()));
+  for (const owner of owners) {
+    if (owner) await vi.waitFor(() => expect(() => process.kill(owner.pid, 0)).toThrow(/ESRCH/));
+  }
   for (const path of roots.splice(0)) {
-    const owner = await readDiscovery(path);
-    if (owner) await stopServer(owner);
     await rm(path, { recursive: true, force: true });
   }
   vi.unstubAllEnvs();

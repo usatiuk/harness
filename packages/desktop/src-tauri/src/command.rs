@@ -11,7 +11,6 @@ pub async fn execute(
     mut command: Command,
     mut canceled: watch::Receiver<bool>,
     progress: impl Fn(serde_json::Value) -> Result<(), String>,
-    deadline: Option<Duration>,
 ) -> Result<serde_json::Value, String> {
     if *canceled.borrow() {
         return Err("Connection attempt cancelled".into());
@@ -24,73 +23,56 @@ pub async fn execute(
     let mut child = command.spawn().map_err(|error| error.to_string())?;
     let mut output = child.stdout.take().expect("piped command stdout");
     let mut diagnostics = BufReader::new(child.stderr.take().expect("piped command stderr"));
-    enum Completion {
-        Result(Result<serde_json::Value, String>),
-        Canceled,
-    }
-    let result = {
-        let collect = async {
-            let output = async {
-                let mut data = Vec::new();
-                (&mut output)
-                    .take((MAX_FRAME + 1) as u64)
-                    .read_to_end(&mut data)
+    let collect = async {
+        let output = async {
+            let mut data = Vec::new();
+            (&mut output)
+                .take((MAX_FRAME + 1) as u64)
+                .read_to_end(&mut data)
+                .await
+                .map_err(|error| error.to_string())?;
+            if data.len() > MAX_FRAME {
+                return Err("Connection command output exceeds limit".to_owned());
+            }
+            Ok(data)
+        };
+        let diagnostics = async {
+            let mut tail = Vec::new();
+            loop {
+                let mut line = Vec::new();
+                let count = (&mut diagnostics)
+                    .take(8193)
+                    .read_until(b'\n', &mut line)
                     .await
                     .map_err(|error| error.to_string())?;
-                if data.len() > MAX_FRAME {
-                    return Err("Connection command output exceeds limit".to_owned());
+                if count == 0 {
+                    return Ok(String::from_utf8_lossy(&tail).into_owned());
                 }
-                Ok(data)
-            };
-            let diagnostics = async {
-                let mut tail = Vec::new();
-                loop {
-                    let mut line = Vec::new();
-                    let count = (&mut diagnostics)
-                        .take(8193)
-                        .read_until(b'\n', &mut line)
-                        .await
-                        .map_err(|error| error.to_string())?;
-                    if count == 0 {
-                        return Ok(String::from_utf8_lossy(&tail).into_owned());
-                    }
-                    if count > 8192 {
-                        return Err("Connection diagnostic line exceeds limit".to_owned());
-                    }
-                    if let Ok(event) = serde_json::from_slice::<serde_json::Value>(&line) {
-                        if event["type"] == "progress" {
-                            progress(event)?;
-                            continue;
-                        }
-                    }
-                    tail.extend_from_slice(&line);
-                    if tail.len() > 8192 {
-                        tail.drain(..tail.len() - 8192);
+                if count > 8192 {
+                    return Err("Connection diagnostic line exceeds limit".to_owned());
+                }
+                if let Ok(event) = serde_json::from_slice::<serde_json::Value>(&line) {
+                    if event["type"] == "progress" {
+                        progress(event)?;
+                        continue;
                     }
                 }
-            };
-            let (data, diagnostics) = tokio::try_join!(output, diagnostics)?;
-            let status = child.wait().await.map_err(|error| error.to_string())?;
-            if !status.success() {
-                return Err(format!("Server helper exited with {status}: {diagnostics}"));
-            }
-            serde_json::from_slice(&data).map_err(|error| error.to_string())
-        };
-        let expired = async {
-            match deadline {
-                Some(duration) => tokio::time::sleep(duration).await,
-                None => std::future::pending::<()>().await,
+                tail.extend_from_slice(&line);
+                if tail.len() > 8192 {
+                    tail.drain(..tail.len() - 8192);
+                }
             }
         };
-        tokio::select! {
-            result = collect => Completion::Result(result),
-            _ = canceled.changed() => Completion::Canceled,
-            _ = expired => Completion::Result(Err("Connection command exceeded its deadline".into())),
+        let (data, diagnostics) = tokio::try_join!(output, diagnostics)?;
+        let status = child.wait().await.map_err(|error| error.to_string())?;
+        if !status.success() {
+            return Err(format!("Server helper exited with {status}: {diagnostics}"));
         }
+        serde_json::from_slice(&data).map_err(|error| error.to_string())
     };
-    let result = match result {
-        Completion::Result(result) => result,
-        Completion::Canceled => {
+    let result = tokio::select! {
+        result = collect => result,
+        _ = canceled.changed() => {
             child.stdin.take();
             // Preserve the output pipes during cooperative cleanup. Closing
             // them here can turn a final progress/result write into EPIPE.
@@ -113,7 +95,7 @@ pub async fn execute(
         }
     };
     // Dropping a killed child only requests termination. Await it before the
-    // caller releases guards, including malformed output and deadline failures.
+    // caller releases guards, including on malformed output.
     if child
         .try_wait()
         .map_err(|error| error.to_string())?
@@ -162,9 +144,13 @@ mod tests {
         #[cfg(windows)]
         command.creation_flags(0x08000000);
         let (_cancel, canceled) = watch::channel(false);
-        let error = execute(command, canceled, |_| Ok(()), Some(Duration::from_secs(30)))
-            .await
-            .expect_err("oversized helper must fail");
+        let error = tokio::time::timeout(
+            Duration::from_secs(30),
+            execute(command, canceled, |_| Ok(())),
+        )
+        .await
+        .expect("helper retirement")
+        .expect_err("oversized helper must fail");
         assert!(error.contains("output exceeds limit"), "{error}");
         assert!(
             FileUse::try_exclusive(&cache.home, "command-fixture")
@@ -215,12 +201,7 @@ mod tests {
         #[cfg(windows)]
         command.creation_flags(0x08000000);
         let (cancel, canceled) = watch::channel(false);
-        let task = tokio::spawn(execute(
-            command,
-            canceled,
-            |_| Ok(()),
-            Some(Duration::from_secs(30)),
-        ));
+        let task = tokio::spawn(execute(command, canceled, |_| Ok(())));
         tokio::time::timeout(Duration::from_secs(20), async {
             while !cache.home.join("ready").exists() {
                 tokio::time::sleep(Duration::from_millis(10)).await;

@@ -247,6 +247,7 @@ for (const kind of ["wsl", "ssh"] as const)
             options,
           ),
         ).toBe(selected);
+        await first.connection.sendRequest("app.settings.update", { keepServerRunning: true });
         const lost = new Promise<void>((resolve) => first.connection.onClose(() => resolve()));
         // Kill only the fixture bridge with this authenticated home's environment.
         const killBridge = `const fs=require('node:fs'); const home=${JSON.stringify(runtime.home)}; let found=0; for(const pid of fs.readdirSync('/proc').filter(p=>/^\\d+$/.test(p))){ try { const args=fs.readFileSync('/proc/'+pid+'/cmdline','utf8').split('\\0'); const env=fs.readFileSync('/proc/'+pid+'/environ','utf8').split('\\0'); if(args.at(-2)==='--bridge' && args.includes(${JSON.stringify(`${runtime.directory}/server.mjs`)}) && env.includes('HARNESS_HOME='+home)){ process.kill(Number(pid),'SIGKILL'); found++; } } catch(e){ if(!['ENOENT','EACCES','ESRCH'].includes(e.code)) throw e; } } if(found!==1) throw new Error('Expected one fixture bridge, got '+found);`;
@@ -254,7 +255,7 @@ for (const kind of ["wsl", "ssh"] as const)
         await lost;
         await first.close();
         expect(first.failure).toBeInstanceOf(Error);
-        const fresh = await connectRemote(host, changed, options);
+        const fresh = await connectRemote(host, changed, options, false);
         const reconnected = new HarnessClient({
           connection: fresh.connection,
           client: { name: "wsl-reconnected", version: "1" },
@@ -277,14 +278,7 @@ for (const kind of ["wsl", "ssh"] as const)
         expect(next.buildId).toBe(changed.buildId);
         expect(next.instanceId).not.toBe(identity.instanceId);
         expect(next.serverId).toBe(identity.serverId);
-        const keepRunning = async (value: boolean) => {
-          const script = `const fs=require('node:fs');const path=${JSON.stringify(`${next.home}/settings.json`)};const doc=fs.existsSync(path)?JSON.parse(fs.readFileSync(path,'utf8')):{version:1};doc.desktop={keepServerRunning:${value}};fs.writeFileSync(path,JSON.stringify(doc));`;
-          await runRemote(host, `${shellQuote(changed.node)} -e ${shellQuote(script)}`, options);
-        };
-        await keepRunning(true);
-        updated.closeConnection();
-        await restarted.close();
-        await stopRemoteServer(host, changed, next, options, true);
+        await restarted.connection.sendRequest("app.settings.update", { keepServerRunning: false });
         const retained = await connectRemote(host, changed, options, false);
         const observer = new HarnessClient({
           connection: retained.connection,
@@ -293,18 +287,25 @@ for (const kind of ["wsl", "ssh"] as const)
         clients.push(observer);
         await observer.start();
         expect(await observer.peer.request(serverInfoRequest, {})).toEqual(next);
-        await keepRunning(false);
-        // An ordinary observer still protects the owner from an exit control.
-        await stopRemoteServer(host, changed, next, options, true);
+        updated.closeConnection();
+        await restarted.close();
         expect(await observer.peer.request(serverInfoRequest, {})).toEqual(next);
         observer.closeConnection();
         await retained.close();
-        await stopRemoteServer(host, changed, next, options, true);
         const discoveryPath = shellQuote(`${runtime.home}/.running-server/discovery.json`);
-        expect(await runRemote(host, `test ! -f ${discoveryPath} && printf stopped`, options)).toBe(
-          "stopped",
-        );
-        await expect(stopRemoteServer(host, changed, next, options, true)).rejects.toThrow();
+        // The SSH/WSL transport can retire before the remote server finishes teardown.
+        await expect
+          .poll(
+            () =>
+              runRemote(
+                host,
+                `if test ! -f ${discoveryPath} && test ! -e /proc/${next.pid}/exe; then printf stopped; fi`,
+                options,
+              ),
+            { timeout: 20_000 },
+          )
+          .toBe("stopped");
+        await expect(stopRemoteServer(host, changed, next, options)).rejects.toThrow();
         expect(await runRemote(host, `test ! -f ${discoveryPath} && printf absent`, options)).toBe(
           "absent",
         );
