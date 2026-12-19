@@ -166,15 +166,23 @@ it("bounds each parent's roster and depth, serializes parallel admission, and fr
   const children = [...existing, ...admitted];
   for (const result of admission)
     if (result.status === "rejected")
-      expect(result.reason).toHaveProperty("message", expect.stringContaining("3 active children"));
+      expect(result.reason).toHaveProperty("message", expect.stringMatching(/3 .*slots/));
   await Promise.all(children.map((id) => f.service.whenIdle(id)));
   const full = await f.spawn.execute(
     { agent: "general", name: "four", slug: "four", task: "four" },
     f.context(parent),
   );
   expect(full.status).toBe("error");
-  expect(textOf(full.forModel)).toContain("3 active children");
+  expect(textOf(full.forModel)).toMatch(/3 .*slots/);
   const nested = await f.create(children[0]!, "nested");
+  const latestRoster = async (id: ConversationId) =>
+    (await f.store.listActiveItems(id))
+      .flatMap((item) =>
+        item.type === "context" && item.key === "subagents" ? [textOf(item.content)] : [],
+      )
+      .at(-1);
+  expect(await latestRoster(nested)).toMatch(/depth limit/i);
+  expect(await latestRoster(nested)).not.toContain("free");
   await f.create(children[0]!, "nested-two");
   await f.create(children[0]!, "nested-three");
   expect(
@@ -197,6 +205,13 @@ it("bounds each parent's roster and depth, serializes parallel admission, and fr
     (await f.list.execute({ relation: "children" }, f.context(children[0]!))).structured,
   ).toEqual({ agents: [], nextCursor: null });
   await f.create(parent, "replacement");
+  await f.service.setPluginConfig(parent, "subagents", { maxChildren: 2 });
+  await f.service.send(parent, "Check capacity");
+  await f.service.whenIdle(parent);
+  const reduced = await latestRoster(parent);
+  expect(reduced).toMatch(/3\/2.*0 free/);
+  expect(reduced).toContain("replacement");
+  expect(reduced).not.toContain("nested");
 });
 
 it("wakes finished family members but never wakes closed recipients, including direct parents", async () => {

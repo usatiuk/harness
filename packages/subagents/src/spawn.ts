@@ -111,7 +111,7 @@ export function createSpawnOperation(reader: ConfigReader, getRunner: () => Conv
         throw new SpawnRejected(`subagent depth limit reached (max ${cfg.maxDepth})`);
       if ((await rosterPage(runner, parent, cfg.maxChildren)).length >= cfg.maxChildren)
         throw new SpawnRejected(
-          `Subagent limit reached (${cfg.maxChildren} active children). Dismiss a child before spawning another.`,
+          `All ${cfg.maxChildren} direct child slots are occupied. Finished children still count until dismissed.`,
         );
       if ((await runner.getPluginState("subagents", parent, `slug:${slug}`)) !== undefined)
         throw new SpawnRejected(`subagent slug already exists: ${slug}`);

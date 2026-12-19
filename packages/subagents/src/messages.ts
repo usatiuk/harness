@@ -9,6 +9,8 @@ import {
 } from "@harness/protocol";
 import {
   ancestorChain,
+  familyRecord,
+  ROSTER_PAGE_SIZE,
   rosterPage,
   isDismissed,
   conversationStatus,
@@ -37,29 +39,24 @@ export class SubagentListTool implements Tool<z.infer<typeof listArgs>> {
     const parent = (await spawnMark(runner, ctx.conversationId))?.parent.conversationId as
       ConversationId | undefined;
     const owner = relation === "children" ? ctx.conversationId : parent;
-    const records =
-      relation === "parent"
-        ? parent
-          ? [await identity(runner, parent)]
-          : []
-        : owner
-          ? await rosterPage(runner, owner, 21, cursor)
-          : [];
-    const page = records.slice(0, 20);
+    const records = !owner
+      ? []
+      : relation === "parent"
+        ? [await familyRecord(runner, owner)]
+        : await rosterPage(runner, owner, ROSTER_PAGE_SIZE + 1, cursor);
+    const page = records.slice(0, ROSTER_PAGE_SIZE);
     const agents = await Promise.all(
       page
         .filter((row) => row.id !== ctx.conversationId)
         .map(async (row) => ({
-          ...(await identity(runner, row.id)),
+          ...(await identity(runner, row)),
           relation,
-          status: await conversationStatus(runner, row.id),
+          status: await conversationStatus(runner, row),
         })),
     );
     const last = page.at(-1);
     const nextCursor =
-      records.length > 20 && last && "createdAt" in last
-        ? { createdAt: last.createdAt, id: last.id }
-        : null;
+      records.length > ROSTER_PAGE_SIZE && last ? { createdAt: last.createdAt, id: last.id } : null;
     const readable = await Promise.all(
       agents.map(async ({ id, name, slug, ...rest }) => {
         const reference = await readableFamilyReference(runner, ctx.conversationId, id, name, slug);

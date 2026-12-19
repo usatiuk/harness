@@ -3,7 +3,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, mkdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { textOf, type ModelProvider, type ModelRequest } from "@harness/protocol";
+import {
+  textOf,
+  type ConversationId,
+  type ModelProvider,
+  type ModelRequest,
+} from "@harness/protocol";
 import { LocalExecutionContext } from "@harness/execution";
 import { HarnessService } from "@harness/service";
 import { InMemoryStore } from "@harness/store";
@@ -50,7 +55,12 @@ const plugin = sandboxPlugin.create({ get: async <C>() => ({}) as C });
 const instructions = async (execution: unknown) => {
   const items = await plugin.contextItems!(
     { service: () => execution, active: async () => [] },
-    { type: "agentRequest", model: { provider: "fake", model: "fake" }, toolNames: [] },
+    {
+      type: "agentRequest",
+      conversationId: "root" as ConversationId,
+      model: { provider: "fake", model: "fake" },
+      toolNames: [],
+    },
   );
   return textOf(items.flatMap((item) => (item.type === "context" ? item.content : [])));
 };

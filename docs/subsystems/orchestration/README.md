@@ -133,6 +133,17 @@ serializes eligibility, roster and slug checks with child creation per parent,
 so concurrent callers cannot take the same slot. It publishes the child, spawn
 mark and slug atomically, then releases the lock before sending the initial
 task. If that send fails, the error identifies the child already on the roster.
+
+On the first model request of each context window and when the snapshot
+changes, the plugin reports occupied direct slots, free capacity and depth.
+It distinguishes running turns from retained children. At the depth limit
+it reports that spawning is unavailable instead of offering free slots.
+When `subagent_list` is in scope, the notice includes the first page of
+direct children with task names, slugs and statuses. Larger rosters are
+labeled partial, without an exact total or free count. This is a snapshot,
+not a reservation. The [request boundary](../context/README.md) does not
+wake agents or replace completion delivery.
+
 A successful spawn acknowledges admission, not a completed turn. A child runs
 in its own durable conversation, inherits the parent's workspace root, and
 checks the applicable `AGENTS.md` instructions. By default (`context: "fork"`), its

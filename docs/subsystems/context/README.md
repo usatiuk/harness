@@ -28,6 +28,12 @@ An empty roster is reported explicitly. This is not a connection health check:
 when configuration or scope takes effect for tool discovery, the notice follows
 that same snapshot. It does not wait for a workspace switch.
 
+The [subagents plugin](../orchestration/README.md#subagents) uses the requesting
+conversation ID and scoped tools to report its own direct children and limits.
+It compares the new text with the last roster notice in this window. A child
+doesn't inherit the parent's notice; compaction gets a fresh snapshot on the
+next agent request, independent of what the summary remembered.
+
 Visible request notices count toward the compaction threshold before they are
 appended. If a new notice would trigger a fold, the engine folds the existing
 history and samples the fresh window instead. Hidden plugin bookkeeping is not

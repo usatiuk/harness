@@ -3,7 +3,7 @@ import type { ConversationId } from "@harness/protocol";
 import type { HarnessRpcSession } from "@harness/service";
 import {
   ancestorChain,
-  conversationStatus,
+  rosterMember,
   rosterPage,
   isDismissed,
   spawnMark,
@@ -70,19 +70,11 @@ export function registerSubagentServer(session: HarnessRpcSession): void {
     const page = records.slice(0, limit);
     return {
       children: await Promise.all(
-        page.map(async (record) => {
-          const mark = await spawn(record.id);
-          if (!mark) throw new Error("Scoped subagent is missing its spawn mark");
-          return {
-            id: record.id,
-            name: mark.name ?? mark.agent,
-            slug: mark.slug ?? record.id,
-            agent: mark.agent,
-            status: await conversationStatus(service, record.id),
-            running: counts.get(record.id) ?? 0,
-            hasChildren: (await children(record.id, 1)).length > 0,
-          };
-        }),
+        page.map(async (record) => ({
+          ...(await rosterMember(service, record)),
+          running: counts.get(record.id) ?? 0,
+          hasChildren: (await children(record.id, 1)).length > 0,
+        })),
       ),
       running: counts.get(conversationId) ?? 0,
       nextCursor:

@@ -3,6 +3,7 @@ import { HarnessClient, createInProcessMessageConnectionPair } from "@harness/cl
 import { HarnessService, HarnessRpcHost, HarnessRpcSession } from "@harness/service";
 import { SqliteStore } from "@harness/store-sqlite";
 import { InMemoryStore } from "@harness/store";
+import { modelCompaction } from "@harness/core";
 import {
   unusedCodeEvaluator,
   FakeProvider,
@@ -634,6 +635,12 @@ it("inspects durable subagent trees over RPC and rejects client mutations withou
   }
 });
 
+function rosterNotices(request: ModelRequest) {
+  return request.items.flatMap(({ item }) =>
+    item.type === "context" && item.key === "subagents" ? [textOf(item.content)] : [],
+  );
+}
+
 it.each(["default", "fork", "fresh"] as const)(
   "delegates with %s context and keeps each conversation's subsequent history independent",
   async (mode) => {
@@ -647,7 +654,10 @@ it.each(["default", "fork", "fresh"] as const)(
     const childOutput = new GateProvider("Child conclusion");
     try {
       const { client, plugins } = await harness.connect();
-      const owner = (await client.create({})).id as ConversationId;
+      const owner = (
+        await client.create({ overrides: { plugins: { subagents: { maxChildren: 5 } } } })
+      ).id as ConversationId;
+      const parentRequests: ModelRequest[] = [];
       const childRequests: ModelRequest[] = [];
       const parent = new FakeProvider([
         toolStep("lookup", "echo", { text: "Prior evidence" }),
@@ -666,6 +676,7 @@ it.each(["default", "fork", "fresh"] as const)(
       ]);
       provider.stream = async function* (request, signal, ctx) {
         if (ctx.conversationId === owner) {
+          parentRequests.push(request);
           if (userInputMatches(request, (text) => text.includes("Child conclusion")))
             yield* textStep("Received");
           else yield* parent.stream();
@@ -683,6 +694,18 @@ it.each(["default", "fork", "fresh"] as const)(
       expect(roster.children).toHaveLength(1);
       const child = roster.children[0]!.id as ConversationId;
       await childOutput.started;
+      const first = parentRequests[0]!;
+      const afterSpawn = parentRequests.at(-1)!;
+      expect(rosterNotices(first)).toEqual([expect.stringContaining("0/5")]);
+      expect(rosterNotices(afterSpawn)).toEqual([
+        ...rosterNotices(first),
+        expect.stringMatching(/1\/5.*\n.*review.*running/),
+      ]);
+      expect(afterSpawn.items[0]).toEqual(first.items[0]);
+      expect(afterSpawn.tools).toEqual(first.tools);
+      expect(rosterNotices(childRequests[0]!)).toEqual([
+        expect.stringMatching(/0\/\d+.*depth 1\//i),
+      ]);
       const items = childRequests[0]!.items.map(({ item }) => item);
       const messages = items.flatMap((item) =>
         item.type === "message" ? [textOf(item.content)] : [],
@@ -702,6 +725,9 @@ it.each(["default", "fork", "fresh"] as const)(
 
       childOutput.release();
       await harness.service.whenIdle(child);
+      await vi.waitFor(() =>
+        expect(rosterNotices(parentRequests.at(-1)!).at(-1)).toMatch(/1\/5.*\n.*review.*completed/),
+      );
       const messagesIn = async (id: ConversationId) =>
         (await client.history({ conversationId: id })).entries.flatMap((entry) =>
           entry.kind === "item" && entry.item.type === "message"
@@ -720,6 +746,68 @@ it.each(["default", "fork", "fresh"] as const)(
     }
   },
 );
+
+it("reconciles durable child slots after compaction, reopen, fork and rewind", async () => {
+  const provider: ModelProvider = new FakeProvider([]);
+  const subagents = new SubagentsDefinition((): HarnessService => harness.service);
+  const store = new InMemoryStore();
+  const harness = sharedHarness(
+    provider,
+    [
+      activitiesPlugin,
+      subagents,
+      { id: "compaction", policies: () => ({ compaction: modelCompaction }) },
+    ],
+    store,
+  );
+  const { service } = harness;
+  const requests = new Map<ConversationId, ModelRequest>();
+  provider.stream = async function* (request, _signal, ctx) {
+    requests.set(ctx.conversationId, request);
+    yield* textStep("Done");
+  };
+  try {
+    const root = (await service.createConversation()).id;
+    const ask = async (id: ConversationId, text: string) => {
+      await service.send(id, text);
+      await service.whenIdle(id);
+      expect((await store.getLatestTurn(id))?.status).toBe("completed");
+      const request = requests.get(id)!;
+      expect(userInputMatches(request, (input) => input === text)).toBe(true);
+      return rosterNotices(request);
+    };
+    const opening = await ask(root, "Before delegation");
+    const before = (await store.getConversation(root))!.head!;
+    const { childId } = await subagents.spawn({
+      parent: root,
+      initialHead: null,
+      agent: "general",
+      name: "Check\nstorage",
+      slug: "check-db",
+      task: "Private details",
+    });
+    await service.whenIdle(childId);
+    await vi.waitFor(() => expect(rosterNotices(requests.get(root)!).at(-1)).toContain("check-db"));
+    await service.whenIdle(root);
+    const occupied = rosterNotices(requests.get(root)!).at(-1)!;
+    expect(occupied).toMatch(/check-db.*completed.*Check storage/);
+    expect(occupied).not.toContain("Private details");
+    expect(await service.compact(root)).toBe("compacted");
+    expect(await ask(root, "After summary")).toEqual([occupied]);
+    await expect(service.deactivateSession(root)).resolves.toMatchObject({ status: "deactivated" });
+    await service.prepare(root);
+    expect(await ask(root, "New branch")).toEqual([occupied]);
+    const user = (await store.listActiveItems(root)).findLast(
+      (item) => item.type === "message" && item.role === "user",
+    )!;
+    const { conversation } = await service.forkBefore(root, user.id);
+    expect(await ask(conversation.id, "Fork")).toEqual([occupied, ...opening]);
+    await service.rewind(root, before);
+    expect(await ask(root, "Rewound")).toEqual([...opening, occupied]);
+  } finally {
+    await harness.close();
+  }
+});
 
 it("exposes distinct activity IDs for resumed turns and stops only the live owner's run over RPC", async () => {
   const launcher = new FakeProvider([
@@ -744,6 +832,7 @@ it("exposes distinct activity IDs for resumed turns and stops only the live owne
       toolStep("send", "subagent_send", { to: "review", message: "Resume" }),
       textStep("Message accepted"),
     ]);
+    let roster: string[] = [];
     provider.stream = async function* (request, signal, ctx) {
       const parent = ctx.conversationId === owner;
       const lastInput = request.items.findLast(
@@ -754,6 +843,7 @@ it("exposes distinct activity IDs for resumed turns and stops only the live owne
         "source" in lastInput &&
         lastInput.source?.kind === "plugin";
       if (parent) {
+        roster = rosterNotices(request);
         if (fromPlugin) yield* textStep("Received report");
         else if (userInputMatches(request, (text) => text === "Send more work"))
           yield* sender.stream();
@@ -805,6 +895,8 @@ it("exposes distinct activity IDs for resumed turns and stops only the live owne
     await gate.started;
     // The sender finishes its tool call without waiting for the gated recipient.
     await harness.service.whenIdle(owner);
+    expect(roster.at(-2)).toMatch(/review.*completed/);
+    expect(roster.at(-1)).toMatch(/review.*running/);
     expect(await harness.service.getItems(owner)).toContainEqual(
       expect.objectContaining({ type: "tool_result", callId: "send", status: "ok" }),
     );
@@ -822,6 +914,7 @@ it("exposes distinct activity IDs for resumed turns and stops only the live owne
       expect.objectContaining({ id: child, status: "aborted" }),
     );
     expect((await kill(owner, current)).status).toBe("settled");
+    await vi.waitFor(() => expect(roster.at(-1)).toMatch(/review.*aborted/));
   } finally {
     firstRun.release();
     gate.release();
@@ -1077,6 +1170,7 @@ it("keeps dismissed branches hidden and retained stale children Stopped after SQ
 it("closes live descendants on dismissal, filters branches before paging and publishes scoped GUI changes", async () => {
   const provider: ModelProvider = new FakeProvider([]);
   const gate = new GateProvider("Nested work");
+  let roster: string | undefined;
   provider.stream = async function* (request, signal) {
     const lastInput = request.items.findLast(
       ({ item }) => item.type === "message" && item.role === "user",
@@ -1092,6 +1186,7 @@ it("closes live descendants on dismissal, filters branches before paging and pub
         yield* toolStep(callId, "subagent_dismiss", { to });
         return;
       }
+      roster = rosterNotices(request).at(-1);
     }
     if (userInputMatches(request, (text) => text.endsWith("\nWait")))
       yield* gate.stream(request, signal);
@@ -1227,6 +1322,8 @@ it("closes live descendants on dismissal, filters branches before paging and pub
       cursor: null,
     });
     expect(empty).toEqual({ children: [], running: 0, nextCursor: null });
+    expect(roster).toContain("0/5");
+    expect(roster).not.toContain("task-");
     gate.release();
     await harness.service.whenIdle(active.childId);
     expect((await harness.service.getLatestTurn(active.childId))?.status).toBe("aborted");

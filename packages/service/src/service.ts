@@ -624,9 +624,7 @@ export class HarnessService implements ConversationRunner {
   }
 
   isConversationRunning(id: ConversationId): boolean {
-    return this.#engine
-      .conversationTreeState(id)
-      .some((member) => member.conversation.id === id && member.status === "running");
+    return this.#engine.isConversationRunning(id);
   }
 
   conversationTreeState(rootId: ConversationId) {

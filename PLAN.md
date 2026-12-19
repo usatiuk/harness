@@ -1,5 +1,10 @@
 # Harness plan
 
+[Subagent roster notices](docs/plans/orchestration/2026-12-19-subagent-roster-notices.md)
+show agents their direct children, status and available slots at the start of
+each context window, including after compaction, and when the roster changes.
+Finished children keep their slots until dismissed.
+
 [Desktop close and unattended servers](docs/plans/cross-cutting/2026-12-19-desktop-close-and-server-lifetime.md)
 is complete. The window closes before helper cleanup. Across Local, WSL and
 SSH, the last client disconnect interrupts work and shuts down the server

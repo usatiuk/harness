@@ -630,6 +630,10 @@ export class Engine {
     return this.#runtimes.get(conversationId)?.whenIdle() ?? Promise.resolve();
   }
 
+  isConversationRunning(id: ConversationId): boolean {
+    return this.#runtimes.get(id)?.running === true;
+  }
+
   /** Bounded synchronous projection of already-loaded authority for attachment. */
   conversationTreeState(rootConversationId: ConversationId): ConversationTreeMemberState[] {
     const root = this.#rootOf(rootConversationId);
@@ -1488,6 +1492,7 @@ export class Engine {
       const requestNotices = () =>
         this.#contextItems(runtime, turnId, async () => active, {
           type: "agentRequest",
+          conversationId: conversation.id,
           toolNames: requestTools.names,
           model: conversation.config.model,
           ...(!capacity.shouldCompact && capacity.basis && { capacity: capacity.basis }),

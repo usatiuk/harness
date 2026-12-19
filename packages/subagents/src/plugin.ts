@@ -1,6 +1,8 @@
 import type { ZodType } from "zod";
 import { activitiesOf } from "@harness/activities";
+import { textOf } from "@harness/protocol";
 import type {
+  AgentRequestContext,
   TurnStartContext,
   ConfigReader,
   ConversationRunner,
@@ -10,11 +12,11 @@ import type {
   ToolSchema,
 } from "@harness/protocol";
 import { subagentsConfigSchema, type AgentDef, type SubagentsConfig } from "./config.ts";
-import { createSpawnOperation, type SpawnRequest } from "./spawn.ts";
+import { createSpawnOperation, depthOf, type SpawnRequest } from "./spawn.ts";
 import { SubagentDismissTool, SubagentListTool, SubagentSendTool } from "./messages.ts";
 import { SubagentTool } from "./tool.ts";
 import { SubagentActivity } from "./activity.ts";
-import { spawnMark } from "./family.ts";
+import { ROSTER_PAGE_SIZE, rosterMember, rosterPage, spawnMark } from "./family.ts";
 
 /** Renders the catalog as the parent-facing roster appended to the tool description / `agent` arg. */
 function roster(agents: AgentDef[]): string {
@@ -53,6 +55,52 @@ function withRoster(tool: ToolSchema, agents: AgentDef[]): ToolSchema {
   };
 }
 
+async function rosterNotice(
+  runner: ConversationRunner,
+  reader: ConfigReader,
+  { conversationId, toolNames }: AgentRequestContext,
+) {
+  const spawn = toolNames.includes("subagent");
+  const list = toolNames.includes("subagent_list");
+  if (!spawn && !list) return;
+  const rows = await rosterPage(runner, conversationId, ROSTER_PAGE_SIZE + 1);
+  if (!spawn && !rows.length) return;
+  const more = rows.length > ROSTER_PAGE_SIZE;
+  const visible = list ? rows.slice(0, ROSTER_PAGE_SIZE) : [];
+  const children = await Promise.all(
+    visible.map(async (row) => {
+      const { slug, name, status } = await rosterMember(runner, row);
+      return { slug, name, status: row.closed ? "closed" : status };
+    }),
+  );
+  let capacity = "Spawning unavailable.";
+  if (spawn) {
+    const { maxDepth, maxChildren } = await reader.get<SubagentsConfig>(
+      "subagents",
+      conversationId,
+    );
+    const depth = await depthOf(runner, conversationId, maxDepth);
+    if (depth >= maxDepth) capacity = `Depth limit reached (${maxDepth}); cannot spawn.`;
+    else {
+      const running = children.filter((child) => child.status === "running").length;
+      const free = Math.max(0, maxChildren - rows.length);
+      const usage = more
+        ? `At least ${rows.length} direct children (limit ${maxChildren}).`
+        : `${rows.length}/${maxChildren} direct slots used (${list ? `${running} running, ` : ""}${free} free).`;
+      capacity = `${usage} Depth ${depth}/${maxDepth}. Finished children count until dismissed.`;
+    }
+  }
+  const lines = [`Subagents: ${capacity}`];
+  for (const { slug, name, status } of children)
+    lines.push(`- ${slug} (${status}): ${JSON.stringify(name.replace(/\s+/gu, " "))}`);
+  if (list && more) lines.push("Partial roster; use subagent_list for more.");
+  if (visible.some((row) => !row.closed) && toolNames.includes("subagent_send"))
+    lines.push("Reuse open children with subagent_send.");
+  if (rows.length && toolNames.includes("subagent_dismiss"))
+    lines.push("subagent_dismiss permanently closes a subtree.");
+  return lines.join("\n");
+}
+
 /** Service-owned catalog and spawn admission, shared by tools and programmatic callers. */
 export class SubagentsDefinition implements PluginDefinition {
   readonly id = "subagents";
@@ -74,6 +122,19 @@ export class SubagentsDefinition implements PluginDefinition {
       ],
       onTurnStart: (ctx) => this.#trackTurn(ctx),
       toolContracts: () => [subagentContractResolver(reader)],
+      contextItems: async (ctx, boundary) => {
+        if (boundary.type !== "agentRequest") return [];
+        const previous = (await ctx.active()).findLast(
+          (item) => item.type === "context" && item.key === this.id,
+        );
+        const notice = await rosterNotice(this.runner(), reader, boundary);
+        if (!notice && !previous) return [];
+        const text = notice ?? "Subagents: spawning unavailable; no visible children.";
+        if (previous?.type === "context" && textOf(previous.content) === text) return [];
+        return [
+          { type: "context", key: this.id, inherit: false, content: [{ type: "text", text }] },
+        ];
+      },
     };
   }
 

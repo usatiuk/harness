@@ -106,6 +106,7 @@ export type ContextBoundary =
   | ({ type: "agentRequest" } & AgentRequestContext);
 
 export interface AgentRequestContext {
+  readonly conversationId: ConversationId;
   /** Scoped names callable directly or through code discovery on this request. */
   readonly toolNames: readonly string[];
   model: ModelIdentity;

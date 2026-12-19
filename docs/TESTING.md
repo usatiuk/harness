@@ -19,6 +19,12 @@ runs intact. Each completed child turn delivers its final output to the direct
 parent, independently of spawn and the bounded peek. Dismissal separately closes
 descendants and their background work.
 
+[Roster notice tests](plans/orchestration/2026-12-19-subagent-roster-notices.md)
+inspect captured requests across forked and fresh delegation, completion,
+reactivation, interruption, dismissal, compaction, ordinary fork and rewind.
+Service and plugin tests cover slot limits, depth, tool visibility and partial
+pages. Check the latest snapshot, not all mentions in immutable history.
+
 The native desktop cold-start test holds a loopback MCP server at initialization past 20 seconds, checks the Cancel button position, then opens the completed discovery timings. The browser MCP editor test sets a per-server execution limit. MCP transport tests exercise a delayed HTTP handshake and a separately timed-out tool call with no replay.
 
 Gated engine tests exercise concurrent sibling calls, exclusive boundaries, completion-order results, cancellation and batch-end waits. The local launcher test checks the worker-pool environment in a spawned Node process. On Windows, a separate real MXC check on 2026-11-22 kept two quiet Native children alive while their managed server completed an async filesystem lookup and conversation create/get over RPC.

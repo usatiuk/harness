@@ -115,6 +115,52 @@ const AGENT = {
   tools: { allow: ["read", "subagent"] },
 };
 
+it("bounds roster notices and respects the request's actual tool scope and limits", async () => {
+  const runner = fakeRunner();
+  runner.listConversationPage = async (limit) => runner.created.slice(0, limit);
+  const cfg = subagentsConfigSchema.parse({ maxChildren: 25 });
+  const definition = new SubagentsDefinition(() => runner);
+  const plugin = definition.create({ get: async <C>() => cfg as C });
+  const parent = id("root");
+  const active: Item[] = [];
+  const notice = async (...toolNames: string[]) => {
+    const items = await plugin.contextItems!(
+      { active: async () => active, service: () => undefined },
+      { type: "agentRequest", conversationId: parent, model: MODEL, toolNames },
+    );
+    active.push(...(items as Item[]));
+    return textOf(items.flatMap((item) => (item.type === "context" ? item.content : [])));
+  };
+  const start = (slug: string) =>
+    definition.spawn({
+      parent,
+      initialHead: null,
+      agent: "general",
+      name: slug,
+      slug,
+      task: "inspect",
+    });
+  await start("private-child");
+  expect(await notice()).toBe("");
+  const hidden = await notice("subagent");
+  expect(hidden).toContain("1/25");
+  expect(hidden).not.toMatch(/private-child|subagent_send|subagent_dismiss/);
+  const listOnly = await notice("subagent_list", "subagent_dismiss");
+  expect(listOnly).toContain("private-child");
+  expect(listOnly).not.toMatch(/slot|free|subagent_send/);
+  expect(await notice()).toMatch(/unavailable/);
+  expect(await notice()).toBe("");
+  runner.created[0]!.closed = true;
+  const closed = await notice("subagent", "subagent_list", "subagent_send");
+  expect(closed).toMatch(/private-child.*closed/);
+  expect(closed).not.toContain("subagent_send");
+  for (let n = 1; n <= 21; n++) await start(`worker-${n}`);
+  const partial = await notice("subagent", "subagent_list");
+  expect(partial).toContain("worker-19");
+  expect(partial).not.toMatch(/worker-20|worker-21|\d+ free/);
+  expect(partial).toContain("subagent_list");
+});
+
 describe("SubagentTool — spawn", () => {
   it("keeps the child identifiable if its initial task cannot be delivered", async () => {
     const runner = fakeRunner();

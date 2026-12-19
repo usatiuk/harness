@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   textOf,
   type AgentRequestContext,
+  type ConversationId,
   type Item,
   type PluginContextItem,
 } from "@harness/protocol";
@@ -18,8 +19,15 @@ function windowHarness(items: Item[] = []) {
     return textOf(out.flatMap((entry) => (entry.type === "context" ? entry.content : [])));
   };
   return {
-    request: async (input: Omit<AgentRequestContext, "toolNames"> = { model }) =>
-      append(await plugin.contextItems(ctx, { type: "agentRequest", toolNames: [], ...input })),
+    request: async (input: Pick<AgentRequestContext, "model" | "capacity"> = { model }) =>
+      append(
+        await plugin.contextItems(ctx, {
+          type: "agentRequest",
+          conversationId: "root" as ConversationId,
+          toolNames: [],
+          ...input,
+        }),
+      ),
     fork: () => windowHarness([...items]),
   };
 }

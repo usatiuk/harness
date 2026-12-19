@@ -1,5 +1,7 @@
 import { z } from "zod";
-import type { ConversationId, ConversationRunner } from "@harness/protocol";
+import type { ConversationId, ConversationRecord, ConversationRunner } from "@harness/protocol";
+
+export const ROSTER_PAGE_SIZE = 20;
 
 const spawnSchema = z.object({
   parent: z.object({ conversationId: z.string(), callId: z.string().optional() }),
@@ -13,13 +15,21 @@ export async function spawnMark(runner: ConversationRunner, id: ConversationId) 
   return value === undefined ? undefined : spawnSchema.parse(value);
 }
 
-export async function identity(runner: ConversationRunner, id: ConversationId) {
+export async function familyRecord(runner: ConversationRunner, id: ConversationId) {
   const record = await runner.getConversation(id);
   if (!record) throw new Error(`Unknown conversation: ${id}`);
+  return record;
+}
+
+export async function identity(
+  runner: ConversationRunner,
+  target: ConversationId | ConversationRecord,
+) {
+  const { id, title } = typeof target === "string" ? await familyRecord(runner, target) : target;
   const mark = await spawnMark(runner, id);
   return {
     id,
-    name: mark?.name ?? mark?.agent ?? record.title ?? "Untitled conversation",
+    name: mark?.name ?? mark?.agent ?? title ?? "Untitled conversation",
     slug: mark?.slug ?? id,
   };
 }
@@ -39,11 +49,27 @@ export async function ancestorChain(runner: ConversationRunner, id: Conversation
   return chain.reverse();
 }
 
-export async function conversationStatus(runner: ConversationRunner, id: ConversationId) {
-  if ((await runner.getConversation(id))?.closed) return "aborted" as const;
+export async function conversationStatus(
+  runner: ConversationRunner,
+  { id, closed }: ConversationRecord,
+) {
+  if (closed) return "aborted" as const;
   const turn = await runner.getLatestTurn(id);
   if (turn?.status === "running" && runner.isConversationRunning(id)) return "running" as const;
   return !turn || turn.status === "running" ? ("aborted" as const) : turn.status;
+}
+
+/** Use the page record without resolving the child's workspace configuration. */
+export async function rosterMember(runner: ConversationRunner, record: ConversationRecord) {
+  const mark = await spawnMark(runner, record.id);
+  if (!mark) throw new Error("Scoped subagent is missing its spawn mark");
+  return {
+    id: record.id,
+    name: mark.name ?? mark.agent,
+    slug: mark.slug ?? record.id,
+    agent: mark.agent,
+    status: await conversationStatus(runner, record),
+  };
 }
 
 /** Family authorization depends on durable parent links, never caller-supplied names. */
