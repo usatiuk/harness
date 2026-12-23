@@ -50,14 +50,21 @@ function imageData(data: string[]): ImageContent[] {
   );
 }
 
-export async function readImagePaths(paths: string[]): Promise<ImageContent[]> {
-  return imageData(await invoke<string[]>("read_image_paths", { paths }));
+export interface ComposerFiles {
+  images: ImageContent[];
+  paths: string[];
 }
 
-export async function readClipboardImages(): Promise<ImageContent[]> {
+export async function readComposerPaths(paths: string[]): Promise<ComposerFiles> {
+  const files = await invoke<{ images: string[]; paths: string[] }>("read_image_paths", { paths });
+  return { images: imageData(files.images), paths: files.paths };
+}
+
+export async function readClipboardFiles(): Promise<ComposerFiles> {
   // Start the browser read inside the paste gesture, before any other asynchronous work.
   const items = await navigator.clipboard.read();
   const images: ImageContent[] = [];
+  const paths: string[] = [];
   let bytes = 0;
   for (const item of items) {
     let added: ImageContent[] = [];
@@ -72,7 +79,11 @@ export async function readClipboardImages(): Promise<ImageContent[]> {
         .split(/\r?\n/)
         .map((uri) => uri.trim())
         .filter((uri) => uri.startsWith("file:"));
-      if (uris.length) added = await readImagePaths(uris);
+      if (uris.length) {
+        const files = await readComposerPaths(uris);
+        added = files.images;
+        paths.push(...files.paths);
+      }
     } else if (item.types.some((type) => type.startsWith("image/"))) {
       throw new Error("Unsupported image. Use PNG, JPEG, WebP, or GIF.");
     }
@@ -80,27 +91,31 @@ export async function readClipboardImages(): Promise<ImageContent[]> {
     if (bytes > MAX_IMAGE_BYTES) throw new Error("Images must fit within 2 MiB per message.");
     images.push(...added);
   }
-  if (images.length === 0) throw new Error("Clipboard contains no supported image or image file.");
-  return imageContentsSchema.parse(images);
+  if (!images.length && !paths.length)
+    throw new Error("No readable text, image or local file was found on the clipboard.");
+  return { images, paths };
 }
 
 /** WebKit can expose URI/image targets while withholding file bytes from paste events. */
-export function needsClipboardRead(types: readonly string[], uriList = ""): boolean {
+export function needsClipboardRead(
+  types: readonly string[],
+  uriList = "",
+  plainText = "",
+): boolean {
+  // WebKit can expose readable plain text even with an empty type list.
+  if (!types.length) return !plainText;
   // WebKit exposes URL text but withholds local file URIs. Preserve ordinary URL paste.
   const uris = uriList
     .split(/\r?\n/)
     .map((uri) => uri.trim())
     .filter((uri) => uri && !uri.startsWith("#"));
   if (uris.some((uri) => !/^file:/i.test(uri))) return false;
-  return (
-    types.length === 0 ||
-    types.some(
-      (type) =>
-        type === "text/uri-list" ||
-        type === "x-special/gnome-copied-files" ||
-        type === "application/x-gnome-copied-files" ||
-        type === "Files" ||
-        type.startsWith("image/"),
-    )
+  return types.some(
+    (type) =>
+      (type === "text/uri-list" && (uris.length > 0 || !plainText)) ||
+      type === "x-special/gnome-copied-files" ||
+      type === "application/x-gnome-copied-files" ||
+      type === "Files" ||
+      type.startsWith("image/"),
   );
 }

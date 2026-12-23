@@ -93,6 +93,11 @@ gi.require_version('Gtk', '3.0')
 gi.require_version('GdkX11', '3.0')
 from gi.repository import Gtk, Gdk, GdkPixbuf, GLib, GdkX11
 image = root / 'image.png'
+folder = root / 'a folder'
+folder.mkdir()
+document = folder / 'notes.txt'
+document.write_text('GIF conversion notes')
+code = '  foo()\n  bar()'
 pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, 16, 16)
 pixbuf.fill(4282646783)
 pixbuf.savev(str(image), 'png', [], [])
@@ -150,8 +155,19 @@ def clipboard(kind):
     if kind == 'path':
         c.set_text(str(image), -1)
         return
-    selected = jpeg if kind == 'jpeg-file' else image
-    payloads = [('image/jpeg', jpeg.read_bytes())] if kind == 'jpeg' else [('text/uri-list', 'https://example.com/image.png\r\n'), ('UTF8_STRING', 'https://example.com/image.png')] if kind == 'url' else [('text/uri-list', selected.as_uri() + '\r\n'), ('x-special/gnome-copied-files', 'copy\n' + selected.as_uri()), ('UTF8_STRING', str(selected))]
+    if kind == 'jpeg':
+        payloads = [('image/jpeg', jpeg.read_bytes())]
+    elif kind == 'url':
+        payloads = [('text/uri-list', 'https://example.com/image.png\r\n'), ('UTF8_STRING', 'https://example.com/image.png')]
+    elif kind == 'formatted':
+        payloads = [('UTF8_STRING', code), ('text/rtf', r'{\rtf1 formatted}')]
+    elif kind == 'mixed':
+        payloads = [('UTF8_STRING', 'native text'), ('text/html', '<b>markup</b>'), ('image/png', image.read_bytes())]
+    elif kind == 'html':
+        payloads = [('text/html', '<b>literal</b>')]
+    else:
+        selected = {'jpeg-file': jpeg, 'uri': image, 'folder': folder}[kind]
+        payloads = [('text/uri-list', selected.as_uri() + '\r\n'), ('x-special/gnome-copied-files', 'copy\n' + selected.as_uri()), ('UTF8_STRING', str(selected))]
     targets = (Target * len(payloads))(*[Target(name.encode(), 0, i) for i, (name, data) in enumerate(payloads)])
 
     @Getter
@@ -234,7 +250,7 @@ box = Gtk.EventBox()
 box.add(Gtk.Label(label='DRAG IMAGE'))
 source.add(box)
 box.drag_source_set(Gdk.ModifierType.BUTTON1_MASK, [Gtk.TargetEntry.new('text/uri-list', 0, 2)], Gdk.DragAction.COPY)
-box.connect('drag-data-get', lambda w, c, d, i, t: d.set_uris([image.as_uri()]))
+box.connect('drag-data-get', lambda w, c, d, i, t: d.set_uris([image.as_uri(), folder.as_uri(), document.as_uri()]))
 source.show_all()
 phase = 'ready'
 deadline = time.monotonic() + 35
@@ -304,19 +320,24 @@ def tick():
             chord('v')
             phase = 'jpeg'
         elif phase == 'jpeg':
-            alerts = evaljs("[...document.querySelectorAll('.composer [role=alert]')].map(x=>x.textContent).join(' ')")
-            if 'Clipboard contains no supported image or image file.' not in alerts:
+            alerts = evaljs("document.querySelector('[role=dialog]')?.textContent || ''")
+            if not alerts:
                 return True
             assert count() == 2
             report('JPEG-only-browser-limitation', {'images': 2, 'error': alerts})
+            key('Escape', 1)
+            key('Escape', 0)
+            phase = 'dismiss'
+        elif phase == 'dismiss':
+            if not evaljs("document.activeElement.matches('textarea[aria-label=Message]')"):
+                return True
             clipboard('jpeg-file')
-            focus()
             chord('v')
             phase = 'jpeg-file'
         elif phase == 'jpeg-file':
             if count() != 3:
                 return True
-            assert evaljs("document.querySelectorAll('.composer [role=alert]').length") == 0
+            assert not evaljs("!!document.querySelector('[role=dialog]')")
             report('copied-JPEG-file-paste', 3)
             clipboard('text')
             focus()
@@ -327,6 +348,38 @@ def tick():
             if text != 'normal text stays text':
                 return True
             report('plain-text-preserved', {'text': text, 'images': count()})
+            clipboard('html')
+            chord('a')
+            chord('v')
+            phase = 'html'
+        elif phase == 'html':
+            text = evaljs("document.querySelector('textarea[aria-label=Message]').value")
+            if 'literal' not in text or '<' not in text:
+                return True
+            report('literal-html-paste', True)
+            clipboard('mixed')
+            chord('a')
+            chord('v')
+            phase = 'mixed'
+        elif phase == 'mixed':
+            if evaljs("document.querySelector('textarea[aria-label=Message]').value") != 'native text':
+                return True
+            report('native-mixed-text-paste', True)
+            clipboard('formatted')
+            chord('a')
+            chord('v')
+            phase = 'formatted'
+        elif phase == 'formatted':
+            if evaljs("document.querySelector('textarea[aria-label=Message]').value") != code:
+                return True
+            report('formatted-code-paste', True)
+            clipboard('folder')
+            chord('v')
+            phase = 'folder'
+        elif phase == 'folder':
+            if evaljs("document.querySelector('textarea[aria-label=Message]').value") != code + '\n' + str(folder):
+                return True
+            report('copied-folder-path', True)
             clipboard('url')
             focus()
             chord('a')
@@ -345,7 +398,8 @@ def tick():
         elif phase == 'drop':
             if count() != 4:
                 return True
-            report('native-os-file-drop-over-transcript', 4)
+            assert evaljs("document.querySelector('textarea[aria-label=Message]').value") == f'https://example.com/image.png\n{folder}\n{document}'
+            report('mixed-native-drop-over-transcript', 4)
             target = evaljs('(()=>{const r=document.querySelector(\'button[aria-label="Attach images"]\').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()')
             motion(target[0] + 230, target[1])
             button(1)
@@ -385,6 +439,7 @@ def tick():
             request = json.loads((root / 'model-request.json').read_text())
             images = [b for m in request['messages'] for b in m.get('content', []) if isinstance(b, dict) and b.get('type') == 'image_url']
             assert len(images) == 5 and str(image) not in json.dumps(request)
+            assert str(document) in json.dumps(request) and document.read_text() not in json.dumps(request)
             urls = [block['image_url']['url'] for block in images]
             png_url = 'data:image/png;base64,' + base64.b64encode(image.read_bytes()).decode('ascii')
             jpeg_url = 'data:image/jpeg;base64,' + base64.b64encode(jpeg.read_bytes()).decode('ascii')
@@ -403,7 +458,7 @@ def tick():
             for row in range(bitmap.get_height()):
                 start = row * bitmap.get_rowstride()
                 assert pixels[start:start + len(expected_row)] == expected_row
-            report('native-send-log-and-model', {'userPreviews': previews, 'modelImages': len(images), 'knownFileBytesMatch': True, 'bitmapPixelsMatch': True, 'clientPathInPayload': False})
+            report('native-send-log-and-model', {'userPreviews': previews, 'modelImages': len(images), 'knownFileBytesMatch': True, 'bitmapPixelsMatch': True, 'imagePathInPayload': False})
             passed = True
             Gtk.main_quit()
             return False

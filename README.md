@@ -673,7 +673,11 @@ open a child conversation to restore questions owned by that child.
 ### Image input
 
 Use the paperclip beside the model control, paste copied image files/screenshots,
-or drop PNG, JPEG, GIF or WebP images into the desktop chat. Images may
+or drop PNG, JPEG, GIF or WebP images into the desktop chat. Dropping folders
+or other files adds their local paths as editable text instead of attaching
+their contents. Pasting copied files does the same when the system exposes
+local file URIs. Check those paths before sending to a remote host.
+Formatted text pastes as plain text when available. Images may
 be sent alone or with text, and stay inline in the conversation log. Click a
 message or tool-result preview to open the darkened full-app viewer; close it
 with the top-right button. Unsent image drafts remain in memory while

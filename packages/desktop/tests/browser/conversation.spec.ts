@@ -5541,6 +5541,59 @@ async function attachFixtureImage(page: Page, event: "paste" | "drop") {
   await expect(page.locator(".composer .image-preview")).toHaveCount(1);
 }
 
+test("formatted paste uses the plain text selection edit, or literal markup if that's all there is", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto(url + "?composer");
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await message.fill("a[]b");
+  await message.evaluate((editor: HTMLTextAreaElement) => editor.setSelectionRange(1, 3));
+  const code = "  foo()\n  bar()";
+  await page.evaluate(async (code) => {
+    await navigator.clipboard.write([
+      new ClipboardItem({
+        "text/plain": new Blob([code], { type: "text/plain" }),
+        "text/html": new Blob(["<b>formatted</b>"], { type: "text/html" }),
+      }),
+    ]);
+  }, code);
+  await page.keyboard.press("ControlOrMeta+V");
+  await expect(message).toHaveValue(`a${code}b`);
+  await message.evaluate(async (editor: HTMLTextAreaElement) => {
+    editor.setSelectionRange(1, editor.value.length - 1);
+    await navigator.clipboard.write([
+      new ClipboardItem({ "text/html": new Blob(["<b>literal</b>"], { type: "text/html" }) }),
+    ]);
+  });
+  await page.keyboard.press("ControlOrMeta+V");
+  await page.keyboard.type("!");
+  await expect(message).toHaveValue(/^a.*<b>literal<\/b>.*!b$/s);
+});
+
+test("a failed paste opens a dismissible dialog without clearing the draft", async ({ page }) => {
+  await page.goto(url + "?composer");
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await message.fill("draft");
+  const dialog = page.getByRole("dialog");
+  for (const dismiss of ["button", "Escape"]) {
+    await message.evaluate((editor) => {
+      const data = new DataTransfer();
+      data.items.add(new File(["not an image"], "invalid.png", { type: "image/png" }));
+      editor.dispatchEvent(
+        new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }),
+      );
+    });
+    await expect(dialog).toContainText("invalid.png");
+    if (dismiss === "button") await dialog.getByRole("button", { name: "Dismiss" }).click();
+    else await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(message).toBeFocused();
+    await expect(message).toHaveValue("draft");
+  }
+});
+
 test("real browser clipboard paste attaches an image without native APIs", async ({
   page,
   context,
@@ -5658,24 +5711,14 @@ test("pending image reads stay observable after leaving and reopening the chat",
 test("accepted image delivery preserves attachments added while sending", async ({ page }) => {
   await page.goto(url + "?composer");
   await attachFixtureImage(page, "paste");
-  await page.evaluate(() => {
-    window.composerFixture.holdSettings = true;
-  });
   await page.getByRole("button", { name: "Steer", exact: true }).click();
-  await expect.poll(() => page.evaluate(() => window.composerFixture.calls.length)).toBe(1);
-  await page.getByRole("textbox", { name: "Message", exact: true }).evaluate((element, data) => {
-    const transfer = new DataTransfer();
-    transfer.items.add(
-      new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], "next.png", {
-        type: "image/png",
-      }),
-    );
-    element.dispatchEvent(
-      new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: transfer }),
-    );
-  }, imageBase64);
-  await expect(page.locator(".composer .image-preview")).toHaveCount(2);
+  await expect
+    .poll(() => page.evaluate(() => window.composerFixture.calls[0]?.images))
+    .toEqual([{ type: "image", mediaType: "image/png", data: imageBase64 }]);
+  await expect(page.locator(".composer .image-preview")).toHaveCount(0);
+  await attachFixtureImage(page, "paste");
   await page.evaluate(() => window.composerFixture.settle());
+  await expect(page.getByRole("button", { name: "Steer", exact: true })).toBeEnabled();
   await expect(page.locator(".composer .image-preview")).toHaveCount(1);
 });
 

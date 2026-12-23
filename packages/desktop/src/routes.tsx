@@ -9,9 +9,10 @@ import { ImagePreviews } from "./components/image-previews.tsx";
 import { RetryStatusLine } from "./components/retry-status.tsx";
 import {
   readImageFiles,
-  readImagePaths,
-  readClipboardImages,
+  readComposerPaths,
+  readClipboardFiles,
   needsClipboardRead,
+  type ComposerFiles,
 } from "./image-files.ts";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -89,6 +90,7 @@ import {
   IconButton,
   PopoverControl,
   Confirmation,
+  Dialog,
   CollapseGrid,
   Disclosure,
 } from "./ui.tsx";
@@ -1821,14 +1823,16 @@ export function createDesktopRouter(
       const updateImages = (update: (images: ImageContent[]) => ImageContent[]) => {
         updateDraft(key, (draft) => ({ ...draft, images: update(draft.images) }));
       };
-      const readAndAddImages = async (read: () => Promise<ImageContent[]>) => {
+      const readAndAddFiles = async (read: () => Promise<ComposerFiles>) => {
         updateDraft(key, (draft) => ({ ...draft, reading: draft.reading + 1 }));
         try {
           const added = await read();
           updateDraft(key, (draft) => {
-            const images = [...draft.images, ...added];
-            imageContentsSchema.parse(images);
-            return { ...draft, images, error: "" };
+            const images = [...draft.images, ...added.images];
+            const checked = imageContentsSchema.safeParse(images);
+            if (!checked.success) throw new Error(checked.error.issues[0]!.message);
+            const text = [draft.text, ...added.paths].filter(Boolean).join("\n");
+            return { ...draft, text, images, error: "" };
           });
         } catch (error) {
           setAttachmentError(errorMessage(error));
@@ -1836,9 +1840,10 @@ export function createDesktopRouter(
           updateDraft(key, (draft) => ({ ...draft, reading: draft.reading - 1 }));
         }
       };
-      const addImages = (files: File[]) => readAndAddImages(() => readImageFiles(files));
+      const addImages = (files: File[]) =>
+        readAndAddFiles(async () => ({ images: await readImageFiles(files), paths: [] }));
       const onNativeDrop = useEffectEvent((paths: string[]) => {
-        void readAndAddImages(() => readImagePaths(paths));
+        void readAndAddFiles(() => readComposerPaths(paths));
       });
       useEffect(() => {
         if (!isTauri()) return;
@@ -1920,20 +1925,43 @@ export function createDesktopRouter(
               void addImages(Array.from(event.dataTransfer.files));
             }}
             onPaste={(event) => {
-              const files = Array.from(event.clipboardData.files);
+              const clipboard = event.clipboardData;
+              const files = Array.from(clipboard.files);
               if (files.length > 0) {
                 event.preventDefault();
                 void addImages(files);
-              } else if (
+                return;
+              }
+              const plain = clipboard.getData("text/plain");
+              if (
                 typeof navigator.clipboard?.read === "function" &&
-                needsClipboardRead(
-                  event.clipboardData.types,
-                  event.clipboardData.getData("text/uri-list"),
-                )
+                needsClipboardRead(clipboard.types, clipboard.getData("text/uri-list"), plain)
               ) {
                 event.preventDefault();
-                void readAndAddImages(readClipboardImages);
+                void readAndAddFiles(readClipboardFiles);
+                return;
               }
+              const editor = textarea.current;
+              if (plain || !editor || event.target !== editor) return;
+              const type = clipboard.types.find(
+                (type) =>
+                  type.startsWith("text/") && type !== "text/plain" && type !== "text/uri-list",
+              );
+              const markup = type && clipboard.getData(type);
+              if (!markup) return;
+              // WebKit may withhold plain text on paste but supply it to the native edit.
+              // Use literal markup only when that edit would insert nothing.
+              editor.addEventListener(
+                "beforeinput",
+                (edit) => {
+                  if (edit.inputType !== "insertFromPaste" || edit.data) return;
+                  edit.preventDefault();
+                  editor.setRangeText(markup, editor.selectionStart, editor.selectionEnd, "end");
+                  updateDraft(key, (draft) => ({ ...draft, text: editor.value }));
+                },
+                // A cancelled paste must not leave its markup for a later edit.
+                { once: true, signal: AbortSignal.timeout(0) },
+              );
             }}
           >
             {images.length > 0 && (
@@ -1944,7 +1972,15 @@ export function createDesktopRouter(
                 }
               />
             )}
-            {attachmentError && <p role="alert">{attachmentError}</p>}
+            <Dialog.Root open={!!attachmentError} onOpenChange={() => setAttachmentError("")}>
+              <Dialog.Content maxWidth="26rem" returnFocusRef={textarea}>
+                <Dialog.Title>Couldn’t add to message</Dialog.Title>
+                <Dialog.Description>{attachmentError}</Dialog.Description>
+                <Dialog.Close>
+                  <Button>Dismiss</Button>
+                </Dialog.Close>
+              </Dialog.Content>
+            </Dialog.Root>
             {pendingInput.length > 0 && (
               <div className="pending-input">
                 {pendingInput
