@@ -35,12 +35,8 @@ export function ImagePreviews({
                 aria-describedby={undefined}
                 onOpenAutoFocus={(event) => {
                   event.preventDefault();
-                  // Keep Escape on the viewer instead of a focused button's tooltip.
+                  // Show the image without opening the close button's tooltip.
                   (event.currentTarget as HTMLElement).focus();
-                }}
-                onKeyDown={(event) => {
-                  // Dismiss before a close-button tooltip can consume Escape.
-                  if (event.key === "Escape") setOpenImage(null);
                 }}
                 onClick={(event) => {
                   if (event.target === event.currentTarget) setOpenImage(null);

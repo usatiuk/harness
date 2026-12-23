@@ -6639,6 +6639,16 @@ for (const mode of ["custom", "native", "fullscreen"] as const)
     await expect.poll(viewport).toEqual(before);
   });
 
+test("Escape closes Connections even while hovering its close button", async ({ page }) => {
+  await page.goto(url + "?connections");
+  const dialog = page.getByRole("dialog", { name: "Connections" });
+  await dialog.getByRole("button", { name: "Close dialog" }).hover();
+  await expect(page.getByRole("tooltip", { name: "Close dialog" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("button", { name: /Manage connections/ })).toBeFocused();
+});
+
 test("connection inspection and drafts are inert until an explicit save or switch", async ({
   page,
 }, info) => {

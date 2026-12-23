@@ -2069,16 +2069,20 @@ python3 packages/desktop/tests/native/linux-images.py
 
 It requires Python GTK3/GdkPixbuf bindings, Xvfb, XTest, dbus-run-session, and the
 repository Node dependencies. It creates an isolated display, session bus,
-clipboard, profile and fixture model; it stops only captured test owners. Actual
+clipboard, profile and fixture model; it stops only captured test owners.
 Controlled GTK clipboard owners advertise PNG/JPEG file URIs and PNG bitmap
 content. A JPEG-only native bitmap case verifies an explicit error with existing
 attachments preserved, because WebKit exposes no readable representation. Actual
-OS keyboard/mouse gestures paste supported content, preserve text/URL paste,
-drag a file over the transcript, use the native
-paperclip chooser, and send five images. Inspector reads assert visible previews;
+OS keyboard/mouse gestures dismiss the dialog, preserve text/URL paste,
+check HTML-only and mixed HTML/PNG/text paste, preserve indented code offered
+as UTF8_STRING with RTF, paste a folder path,
+drag an image, folder and document together over the transcript, use the native
+paperclip chooser, and send five images. Inspector reads assert visible previews.
 The HTTP fixture compares known PNG/JPEG file bytes, decodes screenshot PNG
 pixels and checks dimensions/color. SQLite image data must exactly match model
-payloads, including order/MIME/base64; client paths remain absent. Browser chooser
+payloads, including order/MIME/base64. Only the intentional path text, not the
+image path or document contents, enters the request. Chromium covers native
+text selection replacement, literal HTML-only paste and dialog focus. Browser chooser
 regressions render PNGs with normal, empty and generic file MIME metadata. The
 public file-tool regression changes format between reads and checks rejection.
 Artifacts are retained under the printed /tmp directory. It does not reuse the
@@ -2096,10 +2100,18 @@ regressions cover mixed historical custom/function calls in both orders and
 context notices interleaved with image results. Native qualification here is
 Linux X11/WebKitGTK; Wayland and native Windows/macOS remain separately unqualified.
 
+For shared dialog changes, exercise a second consumer with a different initial
+focus target. Connections (hover), MCP settings (keyboard focus) and the image
+viewer check that one Escape dismisses the dialog even with the close tooltip
+visible and that focus returns to the trigger. Composer errors must also be
+dismissible without sending or losing the draft.
+
 ## Portable tool inputs and manual model metadata
 
 `packages/core/src/tools.test.ts` checks JSON fallback schemas, strict wrapper
-validation, shared custom parsers, and omission of unsupported grammar constraints.
+validation, nested length diagnostics, shared custom parsers, and omission of
+unsupported grammar constraints. MCP integration tests check pre-dispatch
+rejection and both nested and model-visible eval errors.
 `packages/service/src/code-mode.integration.test.ts` exercises plaintext/JSON eval
 and JSON patch execution with immutable wire arguments through the real service,
 workspace tools and evaluator. Existing nested-tool tests continue to cover

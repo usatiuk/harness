@@ -96,12 +96,20 @@ function controlClassName(
   return `control control-${variant} control-${size} ${variant === "tinted" || variant === "danger" ? "control-tinted" : ""} ${className}`;
 }
 
-export function ControlTooltip({ label, children }: { label: ReactNode; children: ReactNode }) {
+export function ControlTooltip({
+  label,
+  children,
+  onEscapeKeyDown,
+}: {
+  label: ReactNode;
+  children: ReactNode;
+  onEscapeKeyDown?: ComponentProps<typeof Tooltip.Content>["onEscapeKeyDown"];
+}) {
   return (
     <Tooltip.Root>
       <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
       <Tooltip.Portal>
-        <Tooltip.Content className="tooltip" sideOffset={6}>
+        <Tooltip.Content className="tooltip" sideOffset={6} onEscapeKeyDown={onEscapeKeyDown}>
           {label}
         </Tooltip.Content>
       </Tooltip.Portal>
@@ -173,16 +181,18 @@ export function Button({
 export function IconButton({
   label,
   icon,
+  onTooltipEscape,
   ...props
 }: Omit<ComponentProps<"button">, "children"> & {
   label: string;
   icon: LucideIcon;
+  onTooltipEscape?: ComponentProps<typeof Tooltip.Content>["onEscapeKeyDown"];
   variant?: ButtonVariant;
   size?: "sm" | "md" | "lg";
   loading?: boolean;
 }) {
   return (
-    <ControlTooltip label={label}>
+    <ControlTooltip label={label} onEscapeKeyDown={onTooltipEscape}>
       <Button
         variant="ghost"
         {...props}
@@ -410,6 +420,7 @@ function DialogContent({
   returnFocusRef?: RefObject<HTMLElement | null>;
 }) {
   const returnFocus = useRef<HTMLElement | null>(null);
+  const close = useRef<HTMLButtonElement>(null);
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="overlay" />
@@ -441,8 +452,17 @@ function DialogContent({
         }}
       >
         {children}
-        <DialogPrimitive.Close asChild>
-          <IconButton label="Close dialog" icon={X} className="dialog-close" />
+        <DialogPrimitive.Close asChild ref={close}>
+          <IconButton
+            label="Close dialog"
+            icon={X}
+            className="dialog-close"
+            // Radix sends Escape only to the top layer. The close tooltip belongs to this action.
+            onTooltipEscape={(event) => {
+              props.onEscapeKeyDown?.(event);
+              if (!event.defaultPrevented) close.current!.click();
+            }}
+          />
         </DialogPrimitive.Close>
       </DialogPrimitive.Content>
     </DialogPrimitive.Portal>

@@ -53,6 +53,18 @@ test.afterAll(async () => {
   );
 });
 
+test("Escape on the focused close button returns to the MCP editor trigger", async ({ page }) => {
+  await page.goto(url);
+  const add = page.getByRole("button", { name: "Add server", exact: true });
+  await add.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Close dialog" }).focus();
+  await expect(page.getByRole("tooltip", { name: "Close dialog" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(add).toBeFocused();
+});
+
 test("edits stdio and HTTP/OAuth servers with shared permissions and separate masked credentials", async ({
   page,
 }) => {

@@ -813,6 +813,10 @@ pickers retain their provider/ID detail tooltips. Popup/control spacing is compa
 with larger coarse-pointer targets. Redundant model/sandbox popup headings are
 omitted. Shortcut hints use the platform modifier and concise wording.
 
+Shared `Dialog.Content` owns the close button and focus restoration. Escape
+while its close tooltip is visible follows the same dismissal policy as Escape
+on the dialog; individual screens choose initial focus and guard closing when busy.
+
 Direct + code (`hybrid`) is the shared server composition default for new
 conversations; explicitly configured choices override it.
 
@@ -1209,21 +1213,29 @@ images reconnect through ordinary history item references and chunk reads.
 Image signatures determine media types for both browser and native file reads;
 empty or generic browser File.type metadata does not reject valid images.
 Normal browser `ClipboardEvent.clipboardData.files`, DOM drop files and the
-paperclip's file input share FileReader ingestion. If paste exposes no files but
-indicates image/file content, the handler starts `navigator.clipboard.read()`
-inside the paste gesture. Screenshot blobs use the same FileReader path.
+paperclip's file input share FileReader ingestion. Explicit image and local
+file targets take precedence over accompanying path text. With no such target,
+readable `text/plain` keeps browser editing even when WebKit advertises no
+types. For image/file targets missing DOM files or an empty paste event, the
+handler starts `navigator.clipboard.read()` inside the paste gesture.
+Screenshot blobs use the same FileReader path.
 
 WebKitGTK 2.52.6 exposes copied local files as URI-list blobs through that browser
 API, but cannot fetch their bytes from file URLs. Only these explicit file URIs
 and Tauri native drop paths use a bounded desktop file reader. Tauri file-drop
 handling remains enabled because actual Linux external drops did not expose DOM
-Files. Client-local paths never cross conversation RPC. There is no native
+Files. The native reader checks regular file headers before spending the image
+budget. Folders and unsupported files append as newline-separated local paths
+in the originating draft, alongside any images. Only these editable text
+references, not image source paths, go into a sent message. There is no native
 clipboard reader, OS-specific clipboard branch, or clipboard dependency.
 
-Ordinary text/HTML and visible non-file URLs keep browser editing behavior.
-Plaintext-only paths remain text. Browser clipboard permission failures and
-unsupported image contents surface in the attachment error. WebKitGTK 2.52.6
-exposes no readable representation for raw JPEG-only native clipboard data;
+Plaintext-only paths and visible non-file URLs remain text. If a browser
+exposes markup but would insert no text at `beforeinput`, the editor inserts
+the markup literally, never as rendered HTML.
+Clipboard and attachment failures open a dismissible dialog without clearing
+the draft. WebKitGTK 2.52.6 exposes no readable representation for raw
+JPEG-only native clipboard data;
 that case reports an error. Copied JPEG files and PNG screenshots are verified. Shared protocol
 signature/schema validation still owns canonical images and their aggregate limit.
 One observable draft per conversation holds the text and attachments, so image

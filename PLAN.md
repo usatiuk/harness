@@ -1,5 +1,11 @@
 # Harness plan
 
+[Tool errors and composer input](docs/plans/cross-cutting/2026-12-23-tool-errors-and-composer-input.md)
+is complete. Tool argument errors identify the tool and failing input. Desktop
+preserves text paste, adds dropped non-image paths as text and uses the shared
+dialog for attachment failures. The shared close button handles Escape even
+when its tooltip is open.
+
 [Subagent roster notices](docs/plans/orchestration/2026-12-19-subagent-roster-notices.md)
 show agents their direct children, status and available slots at the start of
 each context window, including after compaction, and when the roster changes.
