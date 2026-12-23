@@ -52,38 +52,37 @@ export function toToolSchema(tool: Tool, caps?: ModelCapabilities): ToolSchema {
   };
 }
 
+const clipped = (text: string, limit: number) =>
+  text.length > limit ? text.slice(0, limit) + "…" : text;
+
 /** Validates raw call args against the tool's `input`; `execute` only ever runs on `ok` data. */
 export function parseToolArgs(
   tool: Tool,
   rawArgs: unknown,
 ): { ok: true; data: unknown } | { ok: false; result: ToolResult } {
-  if (tool.input.kind === "function") {
-    const result = tool.input.schema.safeParse(rawArgs);
-    if (result.success) return { ok: true, data: result.data };
-    const message = result.error.issues[0]?.message ?? "invalid arguments";
-    return { ok: false, result: errorResult(`invalid args: ${message}`) };
-  }
-  if (tool.input.kind === "json-schema") {
-    try {
-      return { ok: true, data: tool.input.parse(rawArgs) };
-    } catch {
-      return {
-        ok: false,
-        result: errorResult("invalid args: advertised JSON Schema validation failed"),
-      };
-    }
-  }
-  const text = customToolText(tool, rawArgs);
-  if (text === undefined) {
-    return {
-      ok: false,
-      result: errorResult(`${tool.name} expects text or a ${tool.input.jsonField} string field`),
-    };
-  }
+  const { input } = tool;
+  const invalid = (detail: string) => ({
+    ok: false as const,
+    result: errorResult(
+      `Invalid arguments for ${clipped(tool.name, 160)}: ${clipped(detail, 512)}`,
+    ),
+  });
   try {
-    return { ok: true, data: tool.input.parse(text) };
+    if (input.kind === "function") return { ok: true, data: input.schema.parse(rawArgs) };
+    if (input.kind === "json-schema") return { ok: true, data: input.parse(rawArgs) };
+    const text = customToolText(tool, rawArgs);
+    if (text === undefined)
+      return invalid(`expected text or an object with only a "${input.jsonField}" string field`);
+    return { ok: true, data: input.parse(text) };
   } catch (error) {
-    return { ok: false, result: errorResult((error as Error).message) };
+    const field = input.kind === "custom" ? input.jsonField : "";
+    if (error instanceof z.ZodError) {
+      const issue = error.issues[0]!;
+      const path = z.core.toDotPath(field ? [field, ...issue.path] : issue.path);
+      return invalid(path ? `${path}: ${issue.message}` : issue.message);
+    }
+    if (input.kind === "function" || !(error instanceof Error)) throw error;
+    return invalid(field ? `${field}: ${error.message}` : error.message);
   }
 }
 

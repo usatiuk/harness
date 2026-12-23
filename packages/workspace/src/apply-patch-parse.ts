@@ -94,7 +94,7 @@ export function parseEnvelope(patch: string): FileChange[] {
     } else if (line.trim() === "") {
       i++; // tolerate blank lines between hunks
     } else {
-      throw new Error(`apply_patch: unexpected line: ${line}`);
+      throw new Error(`apply_patch: unexpected line ${i + 1}; expected a file header or "${END}"`);
     }
   }
   throw new Error(`apply_patch: missing "${END}"`);

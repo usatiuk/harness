@@ -178,6 +178,13 @@ async function setup(
   return { svc, store, requests, events, root, conversation, run, provider };
 }
 
+it("identifies the eval code field and limit before running oversized code", async () => {
+  const { run } = await setup([evalStep("x".repeat(65537)), textStep("done")]);
+  const [rejection] = results(await run());
+  expect(rejection?.status).toBe("error");
+  expect(textOf(rejection!.content)).toMatch(/arguments.*eval.*code.*65536.*character/i);
+});
+
 const catalogTool = (name: string, description = "catalog fixture"): Tool => ({
   name,
   description,

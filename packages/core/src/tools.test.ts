@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import type { Tool, ModelCapabilities } from "@harness/protocol";
+import { textOf, type Tool, type ModelCapabilities } from "@harness/protocol";
 import { parseToolArgs, toToolSchema } from "./tools.ts";
 
 const fnTool: Tool<{ path: string }> = {
@@ -87,10 +87,39 @@ describe("parseToolArgs", () => {
     expect(parseToolArgs(fnTool, { path: "a.txt" })).toEqual({ ok: true, data: { path: "a.txt" } });
   });
 
-  it("returns an error result for invalid function args", () => {
-    const parsed = parseToolArgs(fnTool, { path: 1 });
-    expect(parsed.ok).toBe(false);
-    expect(parsed.ok === false && parsed.result.status).toBe("error");
+  it("locates a length violation without echoing the rejected value or dumping every issue", () => {
+    const schema = z.object({ rows: z.array(z.object({ title: z.string().max(5) })) });
+    const parsed = parseToolArgs(
+      { ...fnTool, input: { kind: "function", schema } },
+      { rows: [{ title: "valid" }, ...Array.from({ length: 100 }, () => ({ title: "secret" }))] },
+    );
+    if (parsed.ok) throw new Error("accepted invalid input");
+    expect(parsed.result.status).toBe("error");
+    const message = textOf(parsed.result.forModel);
+    expect(message).toMatch(/arguments.*read.*rows\[1\]\.title.*5.*character/i);
+    expect(message).not.toContain("secret");
+    expect(message.length).toBeLessThan(512);
+  });
+
+  it("bounds both a long external name and its validation detail", () => {
+    const parsed = parseToolArgs(
+      {
+        ...fnTool,
+        name: "external_" + "x".repeat(5000),
+        input: {
+          kind: "json-schema",
+          schema: {},
+          parse() {
+            throw new Error("data/field must be a string, ".repeat(200));
+          },
+        },
+      },
+      {},
+    );
+    if (parsed.ok) throw new Error("accepted invalid input");
+    const message = textOf(parsed.result.forModel);
+    expect(message).toMatch(/external_.*data\/field.*string/);
+    expect(message.length).toBeLessThan(1024);
   });
 
   it("parses a custom tool's raw string via its parser", () => {
@@ -104,7 +133,7 @@ describe("parseToolArgs", () => {
 
   it("surfaces a custom parser's throw as an error result", () => {
     const parsed = parseToolArgs(customTool, "");
-    expect(parsed.ok === false && parsed.result.forModel[0]).toMatchObject({ text: "empty" });
+    expect(parsed.ok === false && textOf(parsed.result.forModel)).toMatch(/list.*text.*empty/);
   });
 });
 

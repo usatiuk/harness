@@ -29,6 +29,8 @@ HTTP negotiation uses the startup window. Limits are finite and manual cancellat
 
 The MCP package validates transport/value-source configuration and retains remote
 JSON Schema through the generic tool input boundary with an SDK AJV validator.
+Invalid inputs preserve the SDK's diagnostic, including the instance path when
+available, through the nested tool result and eval. They never reach the server.
 Tool identities are `mcp_<serverId>_<rawName>`; MCP tools are code-exposure only,
 discovered through `tool_search` (or inspected with `tool_describe`) and called
 through `eval` in both tool modes. Their scoped names appear upfront unless global

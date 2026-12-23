@@ -395,6 +395,13 @@ it("describes the advertised output schema without discarding actual MCP results
     expect(nested(await execute(runtime, rawName, { value: "forbidden" }))).toMatchObject({
       status: "error",
     });
+    const invalid = await execute(runtime, rawName, { value: 123 });
+    for (const rejection of [nested(invalid), result(invalid)]) {
+      expect(rejection?.status).toBe("error");
+      expect(textOf(rejection!.content)).toMatch(
+        /arguments.*mcp_local_echo\/with spaces.*\/value.*string/i,
+      );
+    }
     expect(fixture.calls).toEqual([
       { value: "actual" },
       { value: "screenshot", mode: "image" },

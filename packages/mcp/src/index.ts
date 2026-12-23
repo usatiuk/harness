@@ -185,8 +185,8 @@ export class McpRuntime {
               schema: descriptor.inputSchema,
               parse: (raw) => {
                 const checked = validate(raw);
-                if (!checked.valid) throw new Error("invalid MCP arguments");
-                return raw;
+                if (!checked.valid) throw new Error(checked.errorMessage);
+                return checked.data;
               },
             },
             exposure: { direct: false, code: true },

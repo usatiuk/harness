@@ -90,6 +90,7 @@ export interface ToolContext extends ConversationScope {
  * What a tool declares about its arguments. `function` is a zod schema; `custom` is a raw
  * string the model emits and `parse`d to `A`. The kernel derives the wire `ToolSchema` from this
  * and validates raw args against it, so `execute` only ever sees a validated `A`.
+ * Parser rejections must have model-safe Error messages (location and reason, not raw input).
  */
 export type ToolInput<A> =
   | { kind: "function"; schema: ZodType<A> }

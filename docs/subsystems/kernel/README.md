@@ -167,6 +167,9 @@ defines authority. Omitted exposure means both interfaces.
 Function inputs can supply Zod or an already-authored JSON Schema with a parser.
 Core preserves the advertised JSON Schema and invokes its parser at the ordinary
 argument boundary, so external tool adapters do not need lossy schema conversion.
+Argument rejections name the tool and include a bounded diagnostic before
+execution. Zod supplies the field path and first issue; custom calls identify
+their text field. JSON Schema adapters own their validator's model-safe detail.
 MCP output schemas are advisory discovery metadata. Harness preserves a server's
 actual supported content, structured JSON (when present), and error status even
 when a successful result differs from the advertised output shape. It does not
