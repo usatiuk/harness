@@ -407,7 +407,7 @@ dependencies = [
 
 [[package]]
 name = "harness-bootstrap"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "anyhow",
  "base64",
@@ -429,7 +429,7 @@ dependencies = [
 
 [[package]]
 name = "harness-launcher"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "anyhow",
  "flate2",
@@ -446,7 +446,7 @@ dependencies = [
 
 [[package]]
 name = "harness-native"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "harness-bootstrap",
  "napi",

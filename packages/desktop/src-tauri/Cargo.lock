@@ -1541,7 +1541,7 @@ dependencies = [
 
 [[package]]
 name = "harness-bootstrap"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -1563,7 +1563,7 @@ dependencies = [
 
 [[package]]
 name = "harness-desktop"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
